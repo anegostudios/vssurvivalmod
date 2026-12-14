@@ -27,7 +27,7 @@ namespace Vintagestory.GameContent
     {
         public float TrapChance;
         public float TrapDestroyChance;
-        
+
         public static Dictionary<string, TrapChances> FromEntityAttr(Entity entity)
         {
             return entity.Properties.Attributes?["trappable"].AsObject<Dictionary<string, TrapChances>>();
@@ -60,7 +60,7 @@ namespace Vintagestory.GameContent
         public Vec3d Position => Pos.ToVec3d().Add(0.5, 0.25, 0.5);
         public string Type => inv.Empty ? "nothing" : "food";
 
-        
+
         public float RotationYDeg
         {
             get { return rotationYDeg; }
@@ -129,15 +129,14 @@ namespace Vintagestory.GameContent
 
             if (inv[0].Empty)
             {
-                var jstack = Block.Attributes["creatureContainer"].AsObject<JsonItemStack>();
-                jstack?.Resolve(Api.World, "creature container of " + Block.Code);
-                var stack = jstack?.ResolvedItemstack ?? new ItemStack(Block);
-
                 if (TrapState == EnumTrapState.Empty) tryReadyTrap(player);
                 else
                 {
                     if (!player.InventoryManager.ActiveHotbarSlot.Empty) return true;
 
+                    var jstack = Block.Attributes["creatureContainer"].AsObject<JsonItemStack>();
+                    jstack?.Resolve(Api.World, "creature container of " + Block.Code);
+                    var stack = jstack?.ResolvedItemstack ?? new ItemStack(Block);
                     if (!player.InventoryManager.TryGiveItemstack(stack))
                     {
                         Api.World.SpawnItemEntity(stack, Pos.ToVec3d().Add(0.5, 0.2, 0.5));
@@ -241,6 +240,11 @@ namespace Vintagestory.GameContent
             Api.World.PlaySoundAt(new AssetLocation("sounds/block/reedtrapshut"), Pos, -0.25, null, false, 16);
         }
 
+
+        public override void OnBlockBroken(IPlayer byPlayer = null)
+        {
+            // drops are handled in BlockAnimalTrap
+        }
 
         public override void OnBlockRemoved()
         {

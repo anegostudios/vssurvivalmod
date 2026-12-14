@@ -34,7 +34,7 @@ namespace Vintagestory.GameContent
 					modes = new SkillItem[2];
 					modes[0] = new SkillItem() { Code = new AssetLocation("density"), Name = Lang.Get("Density Search Mode (Long range, chance based search)") };
 					modes[1] = new SkillItem() { Code = new AssetLocation("node"), Name = Lang.Get("Node Search Mode (Short range, exact search)") };
-					
+
 				} else
 				{
 					modes = new SkillItem[1];
@@ -121,7 +121,12 @@ namespace Vintagestory.GameContent
 			slot.Itemstack.Attributes.SetInt("toolMode", toolMode);
 		}
 
-		protected virtual void ProbeBlockNodeMode(IWorldAccessor world, Entity byEntity, ItemSlot itemslot, BlockSelection blockSel, int radius)
+        public override bool IsToolModeToggle(ItemSlot slot, IClientPlayer forPlayer, BlockSelection blockSelection)
+        {
+            return true;
+        }
+
+        protected virtual void ProbeBlockNodeMode(IWorldAccessor world, Entity byEntity, ItemSlot itemslot, BlockSelection blockSel, int radius)
 		{
 			IPlayer byPlayer = null;
 			if (byEntity is EntityPlayer) byPlayer = world.PlayerByUid(((EntityPlayer)byEntity).PlayerUID);
@@ -224,7 +229,7 @@ namespace Vintagestory.GameContent
                 PrintProbeResults(world, splr, itemslot, blockSel.Position);
                 return;
             }
-            
+
             IntArrayAttribute attr = itemslot.Itemstack.Attributes["probePositions"] as IntArrayAttribute;
 
             if ((attr == null || attr.value == null || attr.value.Length == 0))
@@ -367,7 +372,7 @@ namespace Vintagestory.GameContent
 
 
 
-        
+
 
         public override void OnHeldIdle(ItemSlot slot, EntityAgent byEntity)
         {
@@ -393,7 +398,7 @@ namespace Vintagestory.GameContent
 
         public override WorldInteraction[] GetHeldInteractionHelp(ItemSlot inSlot)
         {
-            return new WorldInteraction[] { 
+            return new WorldInteraction[] {
                 new WorldInteraction()
                 {
                     ActionLangCode = "Change tool mode",

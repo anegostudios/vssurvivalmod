@@ -1,6 +1,10 @@
+﻿using System.Collections.Generic;
+using System.Linq;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Config;
 using Vintagestory.API.MathTools;
+using Vintagestory.API.Util;
 
 #nullable disable
 
@@ -17,6 +21,130 @@ namespace Vintagestory.GameContent
         public BlockFacing Orientation => BlockFacing.FromCode(Variant["side"]);
 
         public bool ControllerBlock => EntityClass != null;
+
+        protected WorldInteraction[] interactions;
+
+        public override void OnLoaded(ICoreAPI api)
+        {
+            base.OnLoaded(api);
+
+            if (api is not ICoreClientAPI capi) return;
+
+            interactions = ObjectCacheUtil.GetOrCreate<WorldInteraction[]>(api, "coffinSectionInteractions", () =>
+            {
+                ItemStack[] ingotStacks = [];
+                ItemStack[] coalStacks = [];
+                ItemStack[] lidStacks = [];
+
+                foreach (var obj in api.World.Collectibles)
+                {
+                    List<ItemStack> handbookStacks = obj.GetHandBookStacks(capi);
+                    if (handbookStacks == null) continue;
+
+                    foreach (ItemStack stack in handbookStacks)
+                    {
+                        if (stack.ItemAttributes?["carburizableProps"].Exists == true)
+                        {
+                            var newStack = stack.Clone();
+                            newStack.StackSize = 1;
+                            ingotStacks = ingotStacks.Append(newStack);
+                        }
+
+                        CombustibleProperties props = stack.Collectible.GetCombustibleProperties(capi.World, stack, null);
+                        if (props?.BurnTemperature >= 1300)
+                        {
+                            var newStack = stack.Clone();
+                            newStack.StackSize = 8;
+                            coalStacks = coalStacks.Append(newStack);
+                        }
+
+                        if (stack.Block?.FirstCodePart() == "stonecoffinlid")
+                        {
+                            lidStacks = lidStacks.Append(stack);
+                        }
+                    }
+                }
+
+                return [
+                    new WorldInteraction
+                    {
+                        ActionLangCode = "blockhelp-mulblock-struc-show",
+                        HotKeyCodes = ["shift"],
+                        MouseButton = EnumMouseButton.Right,
+                        Itemstacks = null,
+                        ShouldApply = (_, bs, _) =>
+                        {
+                            var besc = GetBlockEntity<BlockEntityStoneCoffin>(((BlockStoneCoffinSection)bs.Block).ControllerBlock ? bs.Position : bs.Position.AddCopy(Orientation));
+                            return besc?.StructureComplete == false;
+                        }
+                    },
+                    new WorldInteraction
+                    {
+                        ActionLangCode = "blockhelp-mulblock-struc-hide",
+                        HotKeyCodes = ["ctrl"],
+                        MouseButton = EnumMouseButton.Right,
+                        Itemstacks = null,
+                        ShouldApply = (_, bs, _) =>
+                        {
+                            var besc = GetBlockEntity<BlockEntityStoneCoffin>(((BlockStoneCoffinSection)bs.Block).ControllerBlock ? bs.Position : bs.Position.AddCopy(Orientation));
+                            return besc?.StructureComplete == false;
+                        }
+                    },
+
+                    new WorldInteraction
+                    {
+                        ActionLangCode = "blockhelp-stonecoffin-add",
+                        HotKeyCodes = ["shift"],
+                        MouseButton = EnumMouseButton.Right,
+                        Itemstacks = coalStacks,
+                        GetMatchingStacks = (wi, bs, _) =>
+                        {
+                            var npos = ((BlockStoneCoffinSection)bs.Block).ControllerBlock ? bs.Position : bs.Position.AddCopy(Orientation);
+                            var besc = GetBlockEntity<BlockEntityStoneCoffin>(npos);
+                            if (besc != null && IsCompleteCoffin(npos) && besc.StructureComplete && !besc.IsFull && besc.IngotCount / 4 >= besc.CoalLayerCount)
+                            {
+                                return !besc.Inventory[0]!.Empty ? [besc.Inventory[0].Itemstack] : wi.Itemstacks;
+                            }
+                            return null;
+                        }
+                    },
+                    new WorldInteraction
+                    {
+                        ActionLangCode = "blockhelp-stonecoffin-add",
+                        HotKeyCodes = ["shift"],
+                        MouseButton = EnumMouseButton.Right,
+                        Itemstacks = ingotStacks,
+                        GetMatchingStacks = (wi, bs, _) =>
+                        {
+                            var npos = ((BlockStoneCoffinSection)bs.Block).ControllerBlock ? bs.Position : bs.Position.AddCopy(Orientation);
+                            BlockEntityStoneCoffin besc = GetBlockEntity<BlockEntityStoneCoffin>(npos);
+                            if (besc != null && IsCompleteCoffin(npos) && besc.StructureComplete && !besc.IsFull && besc.IngotCount / 4 < besc.CoalLayerCount)
+                            {
+                                return wi.Itemstacks;
+                            }
+                            return null;
+                        }
+                    },
+                    new WorldInteraction
+                    {
+                        ActionLangCode = "blockhelp-stonecoffin-place-lid",
+                        HotKeyCodes = ["shift"],
+                        MouseButton = EnumMouseButton.Right,
+                        Itemstacks = lidStacks,
+                        GetMatchingStacks = (wi, bs, _) =>
+                        {
+                            var npos = ((BlockStoneCoffinSection)bs.Block).ControllerBlock ? bs.Position : bs.Position.AddCopy(Orientation);
+                            BlockEntityStoneCoffin besc = GetBlockEntity<BlockEntityStoneCoffin>(npos);
+                            if (besc != null && IsCompleteCoffin(npos) && besc.StructureComplete && besc.IsFull && !besc.HasLid)
+                            {
+                                return wi.Itemstacks;
+                            }
+                            return null;
+                        }
+                    },
+                ];
+            });
+        }
 
         public bool IsCompleteCoffin(BlockPos pos)
         {
@@ -98,8 +226,7 @@ namespace Vintagestory.GameContent
 
             if (pos == null) return base.OnBlockInteractStart(world, byPlayer, blockSel);
 
-            BlockEntityStoneCoffin besc = world.BlockAccessor.GetBlockEntity(pos) as BlockEntityStoneCoffin;
-            if (besc != null)
+            if (world.BlockAccessor.GetBlockEntity(pos) is BlockEntityStoneCoffin besc)
             {
                 besc.Interact(byPlayer, !ControllerBlock);
                 (byPlayer as IClientPlayer)?.TriggerFpAnimation(EnumHandInteract.HeldItemInteract);
@@ -119,8 +246,7 @@ namespace Vintagestory.GameContent
 
             if (pos == null) return 0;
 
-            BlockEntityStoneCoffin besc = world.BlockAccessor.GetBlockEntity(pos) as BlockEntityStoneCoffin;
-            if (besc != null)
+            if (world.BlockAccessor.GetBlockEntity(pos) is BlockEntityStoneCoffin besc)
             {
                 return besc.CoffinTemperature;
             }
@@ -137,47 +263,13 @@ namespace Vintagestory.GameContent
 
         public override string GetPlacedBlockInfo(IWorldAccessor world, BlockPos pos, IPlayer forPlayer)
         {
-            BlockPos npos;
-            if ((npos = GetControllerBlockPositionOrNull(pos)) != null)
-            {
-                return api.World.BlockAccessor.GetBlock(npos).GetPlacedBlockInfo(world, npos, forPlayer);
-            }
-
-            return base.GetPlacedBlockInfo(world, pos, forPlayer);
+            BlockPos npos = GetControllerBlockPositionOrNull(pos);
+            return npos != null ? api.World.BlockAccessor.GetBlock(npos).GetPlacedBlockInfo(world, npos, forPlayer) : base.GetPlacedBlockInfo(world, pos, forPlayer);
         }
 
         public override WorldInteraction[] GetPlacedBlockInteractionHelp(IWorldAccessor world, BlockSelection selection, IPlayer forPlayer)
         {
-            BlockPos npos;
-            if ((npos = GetControllerBlockPositionOrNull(selection.Position)) != null)
-            {
-                BlockSelection nsele = selection.Clone();
-                nsele.Position = npos;
-
-                return api.World.BlockAccessor.GetBlock(npos).GetPlacedBlockInteractionHelp(world, nsele, forPlayer);
-            }
-
-            var besc = world.BlockAccessor.GetBlockEntity<BlockEntityStoneCoffin>(selection.Position);
-            if (besc?.StructureComplete == false)
-            {
-                return new WorldInteraction[]
-                {
-                    new WorldInteraction()
-                    {
-                        ActionLangCode = "blockhelp-mulblock-struc-show",
-                        HotKeyCodes = new string[] {"shift" },
-                        MouseButton = EnumMouseButton.Right,
-                    },
-                    new WorldInteraction()
-                    {
-                        ActionLangCode = "blockhelp-mulblock-struc-hide",
-                        HotKeyCodes = new string[] {"ctrl" },
-                        MouseButton = EnumMouseButton.Right,
-                    }
-                };
-            }
-
-            return base.GetPlacedBlockInteractionHelp(world, selection, forPlayer);
+            return interactions.Append(base.GetPlacedBlockInteractionHelp(world, selection, forPlayer));
         }
 
 
@@ -185,11 +277,8 @@ namespace Vintagestory.GameContent
         {
             base.OnBlockBroken(world, pos, byPlayer, dropQuantityMultiplier);
 
-            BlockPos npos;
-            if ((npos = GetControllerBlockPositionOrNull(pos)) != null)
-            {
-                world.BlockAccessor.BreakBlock(npos, byPlayer, dropQuantityMultiplier);
-            }
+            BlockPos npos = GetControllerBlockPositionOrNull(pos);
+            if (npos != null) world.BlockAccessor.BreakBlock(npos, byPlayer, dropQuantityMultiplier);
 
             if (ControllerBlock && IsCompleteCoffin(pos))
             {

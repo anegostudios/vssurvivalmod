@@ -86,6 +86,7 @@ using Vintagestory.API.Config;
                 "worldConfig": {
                     "worldClimate": "realistic",
                     "gameMode": "survival",
+                    "mechanicalWearAndTear": "off",
                     "microblockChiseling": "all",
                     "deathPunishment": "keep",
                     "graceTimer": "5",
@@ -125,6 +126,7 @@ using Vintagestory.API.Config;
                 "worldConfig": {
                     "worldClimate": "realistic",
                     "gameMode": "survival",
+                    "mechanicalWearAndTear": "realistic",
                     "microblockChiseling": "off",
                     "deathPunishment": "drop",
                     "bodyTemperatureResistance": "10",
@@ -170,6 +172,7 @@ using Vintagestory.API.Config;
                 "worldConfig": {
                     "worldClimate": "realistic",
                     "gameMode": "survival",
+                    "mechanicalWearAndTear": "realistic",
                     "deathPunishment": "drop",
                     "bodyTemperatureResistance": "5",
                     "blockGravity": "sandgravelsoil",
@@ -221,6 +224,7 @@ using Vintagestory.API.Config;
             { "category": "survivalchallenges", "code": "harshWinters", "dataType": "dropdown", "values": ["true", "false"], "names": ["Enabled", "Disabled"], "default": "true" },
             { "category": "survivalchallenges", "code": "blockGravity", "dataType": "dropdown", "values": ["sandgravel", "sandgravelsoil"], "names": ["Sand and gravel", "Sand, gravel and soil with sideways instability"], "default": "sandgravel" },
             { "category": "survivalchallenges", "code": "caveIns", "dataType": "dropdown", "values": ["off", "on"], "names": ["Disabled", "Enabled"], "default": "off" },
+            { "category": "survivalchallenges", "code": "mechanicalWearAndTear", "dataType": "dropdown", "values": ["off", "forgiving", "realistic"], "names": ["Off", "Forgiving", "Realistic"], "default": "forgiving" },
             { "category": "survivalchallenges", "code": "allowFallingBlocks", "dataType": "bool", "default": "true" },
             { "category": "survivalchallenges", "code": "allowFireSpread", "dataType": "bool", "default": "true" },
             { "category": "survivalchallenges", "code": "lightningFires", "dataType": "bool", "default": "false" },

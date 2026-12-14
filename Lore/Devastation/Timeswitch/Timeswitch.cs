@@ -286,8 +286,11 @@ namespace Vintagestory.GameContent
                     {
                         state.Enabled = true;
                         OnStartCommand(player);
-                        player.SendMessage(GlobalConstants.GeneralChatGroup, Lang.GetL(player.LanguageCode, "message-timeswitch-detected"), EnumChatType.Notification);
-                        player.SendMessage(GlobalConstants.GeneralChatGroup, Lang.GetL(player.LanguageCode, "message-timeswitch-controls"), EnumChatType.Notification);
+                        player.SendMessage(
+                            GlobalConstants.GeneralChatGroup,
+                            Lang.GetL(player.LanguageCode, "message-timeswitch-detected") + "\n" + Lang.GetL(player.LanguageCode, "message-timeswitch-controls"),
+                            EnumChatType.Notification
+                        );
                     }
                 }
                 else if (!WithinRange(player.Entity.Pos, deactivateRadius))

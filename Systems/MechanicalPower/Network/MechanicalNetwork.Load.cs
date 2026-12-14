@@ -9,20 +9,23 @@ namespace Vintagestory.GameContent.Mechanics
     // - ✔ Remember real connections during discovery and loops included
     // - ✔ Work out the torque each part actually carries, not just the network total!
     // - ✔ Show it in the entity debug info
-    // - Hosted gears and shaft sections as their own parts
-    // - Load ratings, strain, and popping an overloaded part off as an item
-    // - Warnings before anything breaks: info text, creaking, wobble, dust
+    // - ✔ Hosted gears as their own parts
+    // - ✔ Load ratings, strain, and popping an overloaded part off as an item
+    // - ✔ Warnings before anything breaks: info text, creaking, shaking, splinters
     // - Speed limits and overheating/fires for wooden parts
     public partial class MechanicalNetwork
     {
         // updateNetwork() keeps a 'stalled' system creeping at 0.000001, so that counts as stopped
         const double stoppedSpeed = 0.0000011;
         const double linkageDerivativeStep = 0.0001;
+        const float strainWarningRatio = 0.8f;
 
-        readonly Dictionary<BEBehaviorMPBase, MechanicalPowerPart> loadParts = [];
+        readonly Dictionary<(BEBehaviorMPBase Owner, BlockFacing? GearFace), MechanicalPowerPart> loadParts = [];
         readonly List<(MechanicalPowerPart A, MechanicalPowerPart B)> loadConnections = [];
-        readonly Dictionary<BlockPos, float> clientLoads = [];
+        readonly Dictionary<(BlockPos Position, BlockFacing? GearFace), float> clientLoads = [];
+        readonly Dictionary<BlockPos, float> strainedBlocks = [];
         MechanicalLoadGraph loadGraph = new();
+        MechanicalPowerPart? overloadedPart;
         bool loadGraphDirty;
         bool loadSamplesComplete;
         double[] loadInputs = [];
@@ -31,19 +34,23 @@ namespace Vintagestory.GameContent.Mechanics
 
         public bool LoadsValid { get; private set; }
 
-        public float GetLoad(BEBehaviorMPBase device)
+        public bool TryGetLoad(BEBehaviorMPBase device, BlockFacing? gearFace, out float load)
         {
-            return loadParts.TryGetValue(device, out MechanicalPowerPart? part) ? part.Load : clientLoads.GetValueOrDefault(device.Position);
+            if (loadParts.TryGetValue((device, gearFace), out MechanicalPowerPart? part))
+            {
+                load = part.Load;
+                return true;
+            }
+            return clientLoads.TryGetValue((device.Position, gearFace), out load);
         }
 
         // Both devices need their geared ratio for this network first
-        public void ConnectLoad(BEBehaviorMPBase? from, BEBehaviorMPBase to)
+        // Face points from 'from' to 'to', so a hosted gear on that side can take the connection
+        public void ConnectLoad(BEBehaviorMPBase? from, BEBehaviorMPBase to, BlockFacing? face = null, BlockFacing? meshFace = null)
         {
             if (from == null || from == to || from.GearedRatio == 0 || to.GearedRatio == 0 || mechanicalPowerMod.Api.Side != EnumAppSide.Server) return;
 
-            MechanicalPowerPart a = getLoadPart(from);
-            MechanicalPowerPart b = getLoadPart(to);
-            if (loadGraph.Connect(a.Index, b.Index, getCompliance(a, b))) loadConnections.Add((a, b));
+            connectLoadParts(getLoadPort(from, face, meshFace), getLoadPort(to, face?.Opposite, meshFace));
         }
 
         public void ClearLoadTopology()
@@ -53,25 +60,43 @@ namespace Vintagestory.GameContent.Mechanics
             loadGraph = new();
             loadGraphDirty = false;
             LoadsValid = false;
+            overloadedPart = null;
         }
 
         void removeLoadPart(IMechanicalPowerNode node)
         {
-            if (node is not BEBehaviorMPBase device || !loadParts.Remove(device)) return;
+            if (node is not BEBehaviorMPBase device || !loadParts.Remove((device, null))) return;
 
+            foreach (BlockFacing face in BlockFacing.ALLFACES) loadParts.Remove((device, face));
             loadConnections.RemoveAll(connection => connection.A.Owner == device || connection.B.Owner == device);
             loadGraphDirty = true;
             LoadsValid = false;
         }
 
-        MechanicalPowerPart getLoadPart(BEBehaviorMPBase device)
+        MechanicalPowerPart getLoadPart(BEBehaviorMPBase device, BlockFacing? gearFace)
         {
             if (loadGraphDirty) rebuildLoadGraph();
-            if (loadParts.TryGetValue(device, out MechanicalPowerPart? part)) return part;
+            if (loadParts.TryGetValue((device, gearFace), out MechanicalPowerPart? part)) return part;
 
-            part = new(device, loadGraph.AddNode());
-            loadParts.Add(device, part);
+            part = new(device, gearFace, loadGraph.AddNode());
+            loadParts.Add((device, gearFace), part);
             return part;
+        }
+
+        MechanicalPowerPart getLoadPort(BEBehaviorMPBase device, BlockFacing? side, BlockFacing? meshFace)
+        {
+            MechanicalPowerPart part = getLoadPart(device, null);
+            BlockFacing? gearFace = side == null ? null : device.GetLoadGearFace(side, meshFace);
+            if (gearFace == null) return part;
+
+            MechanicalPowerPart gear = getLoadPart(device, gearFace);
+            connectLoadParts(part, gear);
+            return gear;
+        }
+
+        void connectLoadParts(MechanicalPowerPart a, MechanicalPowerPart b)
+        {
+            if (loadGraph.Connect(a.Index, b.Index, getCompliance(a, b))) loadConnections.Add((a, b));
         }
 
         void rebuildLoadGraph()
@@ -110,7 +135,7 @@ namespace Vintagestory.GameContent.Mechanics
                 return;
             }
 
-            MechanicalPowerPart part = getLoadPart(device);
+            MechanicalPowerPart part = getLoadPart(device, null);
             part.Torque = torque;
             part.Resistance = resistance;
             part.Inertia = inertia;
@@ -183,10 +208,78 @@ namespace Vintagestory.GameContent.Mechanics
                 return;
             }
 
+            float limitScale = mechanicalPowerMod.WearLimitScale;
             foreach (MechanicalPowerPart part in loadParts.Values)
             {
                 part.Load = (float)Math.Max(loadGraph.GetLoad(part.Index) / Math.Abs(loadRatios[part.Index]), part.Resistance * resistanceScale);
+                part.UpdateStrain(dt, limitScale);
+                if (part.Strain >= 1 && part.Strain > (overloadedPart?.Strain ?? 0)) overloadedPart = part;
             }
+        }
+
+        // For the client load overlay, where the most loaded part in a block sets its colour
+        public void AddLoadRatios(Dictionary<BlockPos, float> ratios)
+        {
+            float limitScale = mechanicalPowerMod.WearLimitScale;
+            if (limitScale == 0) limitScale = 1;   // With failures off, still show load against the plain rating
+            IBlockAccessor accessor = mechanicalPowerMod.Api.World.BlockAccessor;
+            foreach (var ((pos, gearFace), load) in clientLoads)
+            {
+                float limit = (accessor.GetBlockEntity(pos)?.GetBehavior<BEBehaviorMPBase>()?.GetMaxTorque(gearFace) ?? 0) * limitScale;
+                if (limit > 0) ratios[pos] = Math.Max(ratios.GetValueOrDefault(pos), load / limit);
+            }
+        }
+
+        public float GetStrainedLoad(BlockPos pos) => strainedBlocks.GetValueOrDefault(pos);
+
+        public void UpdateStrainWarnings()
+        {
+            strainedBlocks.Clear();
+            if (mechanicalPowerMod.WearLimitScale == 0) return;
+
+            AddLoadRatios(strainedBlocks);
+            BlockPos? worstPos = null;
+            float worstRatio = 0;
+            foreach (var (pos, ratio) in strainedBlocks)
+            {
+                if (ratio < strainWarningRatio)
+                {
+                    strainedBlocks.Remove(pos);
+                }
+                else if (ratio > worstRatio)
+                {
+                    worstPos = pos;
+                    worstRatio = ratio;
+                }
+            }
+            if (worstPos == null) return;
+
+            // This is so only the worst stressed part makes noise.
+            IWorldAccessor world = mechanicalPowerMod.Api.World;
+            if (world.Rand.NextDouble() < worstRatio - strainWarningRatio)
+            {
+                world.PlaySoundAt(new AssetLocation("sounds/block/woodcreak"), worstPos, 0, null, true, 20);
+            }
+            if (worstRatio > 1)
+            {
+                world.SpawnCubeParticles(worstPos, worstPos.ToVec3d().Add(0.5, 0.5, 0.5), 0.3f, 4, 0.5f);
+            }
+        }
+
+        // Runs after every network has ticked, so the rebuild can't happen inside a network update
+        public void BreakOverloadedPart()
+        {
+            MechanicalPowerPart? part = overloadedPart;
+            if (part == null) return;
+            overloadedPart = null;
+
+            BEBehaviorMPBase owner = part.Owner;
+            IWorldAccessor world = owner.Api.World;
+            if (owner.disconnected || world.BlockAccessor.GetBlockEntity(owner.Position) != owner.Blockentity) return;
+
+            world.PlaySoundAt(new AssetLocation("sounds/effect/toolbreak"), owner.Position, 0, null, false, 20, 1f);
+            world.Logger.Audit("Mechanical part at {0} broke from overload, {1:G3} torque against a rating of {2:G3}.", owner.Position, part.Load, part.MaxTorque);
+            owner.BreakFromOverload(part.GearFace);
         }
 
         static double getResistance(MechanicalPowerPart part, double r, double shaftSpeed)
@@ -216,7 +309,10 @@ namespace Vintagestory.GameContent.Mechanics
 
             MechanicalPartLoad[] loads = new MechanicalPartLoad[loadParts.Count];
             int i = 0;
-            foreach (MechanicalPowerPart part in loadParts.Values) loads[i++] = new() { Position = part.Owner.Position, Load = part.Load };
+            foreach (MechanicalPowerPart part in loadParts.Values)
+            {
+                loads[i++] = new() { Position = part.Owner.Position, GearSlot = part.GearFace == null ? 0 : 1 + part.GearFace.Index, Load = part.Load };
+            }
             return loads;
         }
 
@@ -224,7 +320,11 @@ namespace Vintagestory.GameContent.Mechanics
         {
             clientLoads.Clear();
             if (loads == null) return;
-            foreach (MechanicalPartLoad load in loads) clientLoads[load.Position] = load.Load;
+            foreach (MechanicalPartLoad load in loads)
+            {
+                BlockFacing? gearFace = load.GearSlot == 0 ? null : BlockFacing.ALLFACES[load.GearSlot - 1];
+                clientLoads[(load.Position, gearFace)] = load.Load;
+            }
         }
     }
 }

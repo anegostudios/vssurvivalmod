@@ -53,6 +53,8 @@ namespace Vintagestory.GameContent.Mechanics
             return new AxleArmShape(Block.Shape, crankHole, pinSize);
         }
 
+        public override string? GetShaftMaterial(BlockFacing face) => face == ((BlockAxleArm)Block).Facing ? BlockMPBase.GetShaftMaterial(PlacedStack) : null;
+
         internal void RefreshShape()
         {
             if (Api != null) updateShape(Api.World);

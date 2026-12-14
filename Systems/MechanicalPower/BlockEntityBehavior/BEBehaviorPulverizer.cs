@@ -123,6 +123,11 @@ namespace Vintagestory.GameContent.Mechanics
             return base.GetMechPowerExits(entryDir);
         }
 
+        public override string GetShaftMaterial(BlockFacing face)
+        {
+            return face.Axis == BlockFacing.FromCode(Block.Variant["side"]).GetCCW().Axis ? BlockMPBase.GetShaftMaterial(bepu.ToggleStack) : null;
+        }
+
         protected override bool isNetworkConnectedAt(BlockFacing face)
         {
             return bepu.ToggleStack != null && base.isNetworkConnectedAt(face);

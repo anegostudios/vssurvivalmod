@@ -16,7 +16,8 @@ namespace Vintagestory.GameContent
     {
         public int PlacementSurfaceIndex;
         public bool IsPlacedItem;
-        public string EncodedLocation => Y > 0 ? $"{PlacementSurfaceIndex}-{X}-{Y}-{Z}" : $"{PlacementSurfaceIndex}-{X}-{Z}";
+
+        public string EncodedLocation => Y > 0 ? $"{PlacementSurfaceIndex}-{X}-{Z}-{Y}" : $"{PlacementSurfaceIndex}-{X}-{Z}";
 
         public SlotLocation UpCopy() => new (X, Y + 1, Z) { PlacementSurfaceIndex = PlacementSurfaceIndex, IsPlacedItem = IsPlacedItem };
     }
@@ -401,7 +402,11 @@ namespace Vintagestory.GameContent
 
             if (parts.Length < 3) return null;
 
-            return new SlotLocation(parts[1].ToFloat(), parts.Length > 3 ? parts[3].ToFloat() : 0, parts[2].ToFloat())
+            float x = parts[1].ToFloat();
+            float z = parts[2].ToFloat();
+            float y = parts.Length > 3 ? parts[3].ToFloat() : 0;
+
+            return new SlotLocation(x, y, z)
             {
                 PlacementSurfaceIndex = parts[0].ToInt(),
                 IsPlacedItem = placedItem

@@ -79,6 +79,11 @@ namespace Vintagestory.GameContent.Mechanics
                 failureCode = "requirehorizontalattachable";
                 return false;
             }
+            if (!FitsShaftAt(world, placement.Position, supportFacing, GetShaftMaterial(itemstack)))
+            {
+                failureCode = "shaftmaterial";
+                return false;
+            }
             if (!axleArm.DoPlaceBlock(world, byPlayer, placement, itemstack)) return false;
 
             axleArm.tryConnect(world, byPlayer, placement.Position, supportFacing);

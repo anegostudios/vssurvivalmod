@@ -259,6 +259,13 @@ namespace Vintagestory.GameContent.Mechanics
 
             if (ToggleStack == null && tags.Overlaps(pulverizerBlock.ToggleTag))
             {
+                BlockFacing shaftEnd = BlockFacing.FromCode(Block.Variant["side"]).GetCCW();
+                if (!BlockMPBase.FitsShaftsAlong(Api.World, Pos, shaftEnd, BlockMPBase.GetShaftMaterial(slot.Itemstack)))
+                {
+                    (Api as ICoreClientAPI)?.TriggerIngameError(this, "shaftmaterial", Lang.Get("placefailure-shaftmaterial"));
+                    return true;
+                }
+
                 insertPart(slot, toggleSlot, toPlayer);
                 pvBh.OnToggleInserted();
                 return true;

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Vintagestory.API;
 using Vintagestory.API.Common;
 using Vintagestory.API.Common.Entities;
+using Vintagestory.API.Config;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Server;
@@ -172,9 +173,11 @@ namespace Vintagestory.GameContent
         private bool TryFalling(IWorldAccessor world, BlockPos pos, ref EnumHandling handling)
         {
             if (world.Side != EnumAppSide.Server) return false;
-            if (!fallSideways && IsAttached(world.BlockAccessor, pos)) return false;
 
             ICoreServerAPI sapi = (world as IServerWorldAccessor).Api as ICoreServerAPI;
+
+            if (Dimensions.ShouldNotTick(pos, sapi)) return false;
+            if (!fallSideways && IsAttached(world.BlockAccessor, pos)) return false;
             if (!sapi.World.Config.GetBool("allowFallingBlocks")) return false;
              
             if (IsReplacableBeneath(world, pos) || (fallSideways && world.Rand.NextDouble() < fallSidewaysChance && IsReplacableBeneathAndSideways(world, pos)))

@@ -55,6 +55,11 @@ namespace Vintagestory.GameContent.Mechanics
                 failureCode = "incompatibleconnector";
                 return false;
             }
+            if (!FitsShaftsAlong(world, pos, BlockFacing.FromCode(Variant["side"]).GetCW(), GetShaftMaterial(axleStack)))
+            {
+                failureCode = "shaftmaterial";
+                return false;
+            }
             if (!CanInsertAxle(world, pos, ref failureCode)) return false;
 
             return AssemblyBlock.TryPlaceAt(world, byPlayer, pos, axleStack, OnPickBlock(world, pos), ref failureCode);

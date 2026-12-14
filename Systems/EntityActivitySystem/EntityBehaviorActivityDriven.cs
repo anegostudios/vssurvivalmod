@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using Vintagestory.API.Common;
 using Vintagestory.API.Common.Entities;
@@ -140,6 +140,7 @@ namespace Vintagestory.GameContent
                 if (!wasActive && active)
                 {
                     ActivitySystem.Resume();
+                    RestoreActivityFacing();
                 }
             }
 
@@ -152,6 +153,28 @@ namespace Vintagestory.GameContent
         }
 
         public override string PropertyName() => "activitydriven";
+
+        float rememberedYaw = float.NaN;
+        public void RememberActivityFacing()
+        {
+            if (ActivitySystem.ActiveActivitiesBySlot.Values.Any(a => a != null && !a.Finished && a.CurrentAction != null))
+            {
+                rememberedYaw = entity.Pos.Yaw;
+            } else
+            {
+                rememberedYaw = float.NaN;
+            }
+        }
+
+        public void RestoreActivityFacing()
+        {
+            if (!float.IsNaN(rememberedYaw))
+            {
+                entity.Pos.Yaw = rememberedYaw;
+                rememberedYaw = float.NaN;
+            }
+        }
+
     }
 
 }

@@ -2091,7 +2091,11 @@ namespace Vintagestory.GameContent
 
                 //InitMaterial(blockMat, decorMat);
                 bool isOutside = originalBounds[face] == xyz[axis] + shiftOffsetByFace[face];
-                TextureAtlasPosition tpos = isOutside ? blockMat.Texture[face] : blockMat.TextureInside[face];
+                // Semi cheap hax to account for block rotation
+                int materialFace = blockMat.GetSourceFace(face);
+                TextureAtlasPosition tpos = isOutside
+                    ? blockMat.Texture[materialFace]
+                    : blockMat.TextureInside[materialFace];
                 TextureAtlasPosition topsoiltpos = blockMat.TextureTopSoil;
                 TextureAtlasPosition decortpos = decorMat.Texture?[face] ?? null;
 
@@ -2114,6 +2118,10 @@ namespace Vintagestory.GameContent
                 for (int i = 0; i < 4; i++)
                 {
                     int ind = vertOffset + i;
+                    float vertexX = CubeVertices[ind * 3]     * halfSizeX + centerX;
+                    float vertexY = CubeVertices[ind * 3 + 1] * halfSizeY + centerY;
+                    float vertexZ = CubeVertices[ind * 3 + 2] * halfSizeZ + centerZ;
+
                     GetRelativeUV(ind * 2, out float uRel, out float vRel);
                     if (decalUvs != null)
                     {
@@ -2122,10 +2130,16 @@ namespace Vintagestory.GameContent
                         decalUvs.Add(decalPos.x1 - subPixelPaddingx + uRel * (decalPos.x2 - decalPos.x1));
                         decalUvs.Add(decalPos.y1 - subPixelPaddingy + vRel * (decalPos.y2 - decalPos.y1));
                     }
+
+                    if (blockMat.InverseShapeRotation != null)
+                    {
+                        blockMat.GetShapeUV(materialFace, vertexX, vertexY, vertexZ, out uRel, out vRel);
+                    }
+
                     targetMesh.AddVertexWithFlagsSkipColor(
-                        CubeVertices[ind * 3] * halfSizeX + centerX,
-                        CubeVertices[ind * 3 + 1] * halfSizeY + centerY,
-                        CubeVertices[ind * 3 + 2] * halfSizeZ + centerZ,
+                        vertexX,
+                        vertexY,
+                        vertexZ,
                         uBase + uRel * texWidth,   // u
                         vBase + vRel * texHeight,  // v
                         flags

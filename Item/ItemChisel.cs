@@ -311,6 +311,7 @@ namespace Vintagestory.GameContent
         {
             // Can always use a chiseled block as a material in a chiseled block
             if (block is BlockChisel) return true;
+            if (block.Id == 0) return false;
 
             // 1. priority: microblockChiseling disabled
             ITreeAttribute worldConfig = api.World.Config;

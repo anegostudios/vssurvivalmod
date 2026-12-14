@@ -21,18 +21,23 @@ namespace Vintagestory.GameContent
                 {
                     tmpPos.Set(pos.X + worldGenRand.NextInt(7) - 3, pos.Y, pos.Z + worldGenRand.NextInt(7) - 3);
 
-                    if (tryPlace(blockAccessor, tmpPos, worldGenRand)) return true;
+                    if (tryPlace(blockAccessor, tmpPos, worldGenRand, 3)) return true;
                 }
             }
 
-            return tryPlace(blockAccessor, pos, worldGenRand);
+            return tryPlace(blockAccessor, pos, worldGenRand, 3);
         }
 
-        private bool tryPlace(IBlockAccessor blockAccessor, BlockPos pos, IRandom worldGenRand)
+        public override bool TryPlaceBlockForWorldGenUnderwater(IBlockAccessor blockAccessor, BlockPos pos, BlockFacing onBlockFace, IRandom worldgenRandom, int minWaterDepth, int maxWaterDepth, BlockPatchAttributes attributes = null)
+        {
+            return tryPlace(blockAccessor, pos, worldgenRandom, maxWaterDepth);
+        }
+
+        private bool tryPlace(IBlockAccessor blockAccessor, BlockPos pos, IRandom worldGenRand, int depth)
         {
             int originalY = pos.Y;
             tmpPos.Set(pos);  // pos may be tmpPos but not always, so let's make suare
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < depth; i++)
             {
                 tmpPos.Y = originalY - 1 - i;
                 Block belowBlock = blockAccessor.GetBlock(tmpPos);

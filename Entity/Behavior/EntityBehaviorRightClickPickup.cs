@@ -5,25 +5,29 @@ using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Util;
 
-#nullable disable
-
 namespace Vintagestory.GameContent
 {
     public class EntityBehaviorRightClickPickup : EntityBehavior
     {
-        ItemStack collectedStack;
-        bool requireSneaking;
-
         public EntityBehaviorRightClickPickup(Entity entity) : base(entity)
         {
         }
 
+
+
+        protected ItemStack? collectedStack { get; set; }
+
+        protected bool requireSneaking { get; set; }
+
+        
+
         public override void Initialize(EntityProperties properties, JsonObject attributes)
         {
             base.Initialize(properties, attributes);
-            var jstack = attributes["collectedStack"].AsObject<JsonItemStack>();
-            jstack?.Resolve(entity.World, "right click pickup collected stack for " + entity.Code, true);
-            collectedStack = jstack?.ResolvedItemstack;
+
+            JsonItemStack? collectedStackJson = attributes["collectedStack"].AsObject<JsonItemStack>();
+            collectedStackJson?.Resolve(entity.World, "right click pickup collected stack for " + entity.Code, true);
+            collectedStack = collectedStackJson?.ResolvedItemstack;
 
             requireSneaking = attributes.IsTrue("requireSneaking");
         }
@@ -42,8 +46,7 @@ namespace Vintagestory.GameContent
                         return;
                     }
 
-                    EntityBehaviorAttachable behaviorAttachable = entity.GetBehavior<EntityBehaviorAttachable>();
-                    if (behaviorAttachable != null && (behaviorAttachable?.Inventory.Empty == false || !byEntity.RightHandItemSlot.Empty))
+                    if (!CanPickUp(byEntity))
                     {
                         handled = EnumHandling.PassThrough;
                         return;
@@ -67,14 +70,19 @@ namespace Vintagestory.GameContent
 
         public override WorldInteraction[] GetInteractionHelp(IClientWorldAccessor world, EntitySelection es, IClientPlayer player, ref EnumHandling handled)
         {
-            var interactions = ObjectCacheUtil.GetOrCreate(world.Api, "rightClickPickupEntityInteractions", () =>
+            if (player.Entity != null && !CanPickUp(player.Entity))
+            {
+                return [];
+            }
+
+            WorldInteraction[] interactions = ObjectCacheUtil.GetOrCreate(world.Api, "rightClickPickupEntityInteractions", () =>
             {
                 return new WorldInteraction[] {
-                    new WorldInteraction()
+                    new()
                     {
                         ActionLangCode = "blockhelp-behavior-rightclickpickup",
                         MouseButton = EnumMouseButton.Right,
-                        HotKeyCode = requireSneaking ? "sneak" : null,
+                        HotKeyCode = requireSneaking ? "shift" : null,
                         RequireFreeHand = true
                     }
                 };
@@ -85,5 +93,22 @@ namespace Vintagestory.GameContent
         }
 
         public override string PropertyName() => "rightclickpickup";
+
+        public virtual bool CanPickUp(EntityAgent byEntity)
+        {
+            EntityBehaviorAttachable? behaviorAttachable = entity.GetBehavior<EntityBehaviorAttachable>();
+            if (behaviorAttachable != null && (behaviorAttachable?.Inventory.Empty == false || !byEntity.RightHandItemSlot.Empty))
+            {
+                return false;
+            }
+
+            ILayeredContainer? container = entity.GetInterface<ILayeredContainer>();
+            if (container != null && (container?.Inventory.Empty == false || !byEntity.RightHandItemSlot.Empty))
+            {
+                return false;
+            }
+
+            return true;
+        }
     }
 }

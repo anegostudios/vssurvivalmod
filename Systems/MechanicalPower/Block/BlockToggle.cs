@@ -1,4 +1,5 @@
 using Vintagestory.API.Common;
+using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 
 #nullable disable
@@ -8,6 +9,16 @@ namespace Vintagestory.GameContent.Mechanics
 
     public class BlockToggle : BlockMPBase
     {
+        public TagSet ToggleTag { get; private set; }
+
+        public override void OnLoaded(ICoreAPI api)
+        {
+            base.OnLoaded(api);
+
+            api.CollectibleTagRegistry.TryRegisterAndCreateTagSetAndLogIssues(out var toggleTag, "helvehammer-toggle");
+            ToggleTag = toggleTag;
+        }
+
         public bool IsOrientedTo(BlockFacing facing)
         {
             string dirs = LastCodePart();
@@ -18,7 +29,7 @@ namespace Vintagestory.GameContent.Mechanics
 
         public override bool HasMechPowerConnectorAt(IWorldAccessor world, BlockPos pos, BlockFacing face, BlockMPBase forBlock)
         {
-            return IsOrientedTo(face);
+            return IsOrientedTo(face) && world.BlockAccessor.GetBlockEntity(pos)?.GetBehavior<BEBehaviorMPToggle>()?.HasToggle == true;
         }
 
         public override bool TryPlaceBlock(IWorldAccessor world, IPlayer byPlayer, ItemStack itemstack, BlockSelection blockSel, ref string failureCode)
@@ -62,6 +73,19 @@ namespace Vintagestory.GameContent.Mechanics
                 return true;
             }
             return false;
+        }
+
+        public override bool OnBlockInteractStart(IWorldAccessor world, IPlayer byPlayer, BlockSelection blockSel)
+        {
+            if (GetBEBehavior<BEBehaviorMPToggle>(blockSel.Position)?.TryInsertToggle(byPlayer) == true) return true;
+            return base.OnBlockInteractStart(world, byPlayer, blockSel);
+        }
+
+        public override ItemStack[] GetDrops(IWorldAccessor world, BlockPos pos, IPlayer byPlayer, float dropQuantityMultiplier = 1f)
+        {
+            ItemStack[] drops = base.GetDrops(world, pos, byPlayer, dropQuantityMultiplier);
+            ItemStack toggleStack = GetBEBehavior<BEBehaviorMPToggle>(pos)?.GetToggleStack();
+            return toggleStack == null ? drops : [.. drops, toggleStack];
         }
 
         public override void DidConnectAt(IWorldAccessor world, BlockPos pos, BlockFacing face)

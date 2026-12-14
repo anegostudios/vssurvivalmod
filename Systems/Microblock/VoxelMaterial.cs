@@ -27,9 +27,17 @@ namespace Vintagestory.GameContent
             public readonly bool Frostable;
             public readonly byte SeasonMapIndex;
             public readonly int TextureRotation;
+            public readonly float[] InverseShapeRotation;
 
             public VoxelMaterial(int blockId, TextureAtlasPosition[] texture, TextureAtlasPosition[] textureInside, TextureAtlasPosition textureTopSoil,
                 EnumChunkRenderPass renderPass, int flags, byte climateMapIndex, byte seasonMapIndex, bool frostable, bool cullBetweenTransparents, int textureRotation, bool forDecal)
+                : this(blockId, texture, textureInside, textureTopSoil, renderPass, flags, climateMapIndex, seasonMapIndex,
+                    frostable, cullBetweenTransparents, textureRotation, forDecal, null)
+            { }
+
+            private VoxelMaterial(int blockId, TextureAtlasPosition[] texture, TextureAtlasPosition[] textureInside, TextureAtlasPosition textureTopSoil,
+                EnumChunkRenderPass renderPass, int flags, byte climateMapIndex, byte seasonMapIndex, bool frostable, bool cullBetweenTransparents,
+                int textureRotation, bool forDecal, float[] inverseShapeRotation)
             {
                 ClimateMapIndex = climateMapIndex;
                 SeasonMapIndex = seasonMapIndex;
@@ -43,6 +51,7 @@ namespace Vintagestory.GameContent
                 CullBetweenTransparents = cullBetweenTransparents;
                 TextureRotation = textureRotation;
                 ForDecal = forDecal;
+                InverseShapeRotation = inverseShapeRotation;
             }
 
             public VoxelMaterial(int blockId, TextureAtlasPosition[] texture, TextureAtlasPosition[] textureInside, TextureAtlasPosition textureTopSoil,
@@ -113,7 +122,63 @@ namespace Vintagestory.GameContent
                     grasscoverexPos = capi.BlockTextureAtlas[block.Textures["specialSecondTexture"].Baked.BakedName];
                 }
 
-                return new VoxelMaterial(block.Id, texture, textureInside, grasscoverexPos, block.RenderPass, block.VertexFlags.All, climateColorMapId, seasonColorMapId, block.Frostable, cullBetweenTransparents, decorRotation, false);
+                float[] invShapeRotation = null;
+                var shape = block.Shape;
+                if (block.DrawType == EnumDrawType.JSON && (shape.rotateX != 0 || shape.rotateY != 0 || shape.rotateZ != 0))
+                {
+                    invShapeRotation = Mat4f.Create();
+                    Mat4f.RotateXYZ(invShapeRotation,
+                        shape.rotateX * GameMath.DEG2RAD,
+                        shape.rotateY * GameMath.DEG2RAD,
+                        shape.rotateZ * GameMath.DEG2RAD
+                    );
+                    Mat4f.Transpose(invShapeRotation, invShapeRotation);
+                }
+
+                return new VoxelMaterial(
+                    block.Id, texture, textureInside, grasscoverexPos,
+                    block.RenderPass, block.VertexFlags.All, climateColorMapId, seasonColorMapId,
+                    block.Frostable, cullBetweenTransparents, decorRotation, false, invShapeRotation
+                );
+            }
+
+            public int GetSourceFace(int worldFace)
+            {
+                var mat = InverseShapeRotation;
+                if (mat == null) return worldFace;
+
+                var normal = BlockFacing.ALLFACES[worldFace].Normalf;
+
+                // inlined Mat4f.MulWithVec3()
+                return BlockFacing.FromVector(
+                    mat[0] * normal.X + mat[4] * normal.Y + mat[8]  * normal.Z,
+                    mat[1] * normal.X + mat[5] * normal.Y + mat[9]  * normal.Z,
+                    mat[2] * normal.X + mat[6] * normal.Y + mat[10] * normal.Z
+                ).Index;
+            }
+
+            public void GetShapeUV(int sourceFace, float x, float y, float z, out float u, out float v)
+            {
+                var mat = InverseShapeRotation;
+                x -= 0.5f;
+                y -= 0.5f;
+                z -= 0.5f;
+
+                // inlined Mat4f.MulWithVec3()
+                float localX = mat[0] * x + mat[4] * y + mat[8]  * z + 0.5f;
+                float localY = mat[1] * x + mat[5] * y + mat[9]  * z + 0.5f;
+                float localZ = mat[2] * x + mat[6] * y + mat[10] * z + 0.5f;
+				
+                (u, v) = sourceFace switch
+                {
+                    BlockFacing.indexNORTH => (1f - localX, 1f - localY),
+                    BlockFacing.indexEAST  => (1f - localZ, 1f - localY),
+                    BlockFacing.indexSOUTH => (localX,      1f - localY),
+                    BlockFacing.indexWEST  => (localZ,      1f - localY),
+                    BlockFacing.indexUP    => (1f - localX, 1f - localZ),
+                    BlockFacing.indexDOWN  => (1f - localX, localZ),
+                    _ => throw new ArgumentOutOfRangeException(nameof(sourceFace))
+                };
             }
 
             public static VoxelMaterial FromTexSource(ICoreClientAPI capi, ITexPositionSource texSource, bool cullBetweenTransparents = false, bool forDecal = false)

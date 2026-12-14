@@ -98,5 +98,13 @@ namespace Vintagestory.GameContent
 
             //Console.WriteLine(dlgSys.Api.Side + ": " + currentDialogueCmp?.Code);
         }
+
+        public void SetReferences(GuiDialogueDialog dialog)
+        {
+            foreach (var cmp in dialogue)
+            {
+                cmp.SetReferences(this, dialog);
+            }
+        }
     }
 }

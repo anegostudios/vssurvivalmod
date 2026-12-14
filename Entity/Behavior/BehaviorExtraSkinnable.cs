@@ -208,6 +208,8 @@ namespace Vintagestory.GameContent
     [DocumentAsJson]
     public class EntityBehaviorExtraSkinnable : EntityBehavior
     {
+        private ModSystemWearableGearCache skinShapeCache;
+
         public Dictionary<string, SkinnablePart> AvailableSkinPartsByCode = new Dictionary<string, SkinnablePart>();
 
         /// <summary>
@@ -692,7 +694,8 @@ namespace Vintagestory.GameContent
                 shapePath = part.Shape.Base.CopyWithPathPrefixAndAppendixOnce("shapes/", ".json");
             }
 
-            Shape partShape = Shape.TryGet(api, shapePath);
+            skinShapeCache ??= api.ModLoader.GetModSystem<ModSystemWearableGearCache>();
+            Shape partShape = skinShapeCache.GetOrLoadClonedShape(shapePath);
             if (partShape == null)
             {
                 api.World.Logger.Warning("Entity skin shape {0} defined in entity config {1} not found or errored, was supposed to be at {2}. Skin part will be invisible.", shapePath, entity.Properties.Code, shapePath);

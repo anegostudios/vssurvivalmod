@@ -567,7 +567,10 @@ namespace Vintagestory.ServerMods
                         // this needs to be done here since now we have the final terrain height
                         if (preGenDungeonStairs(placeTask, dungeon, region)) continue;
 
+                        // make the dungeons use the local rock type instead of the one we use for the rest of the dungeon, to blend better in desert areas
+                        data.RockBlock = null;
                         generateDungeonSurfacePartial(dungeon, placeTask, request, data);
+                        data.RockBlock = rockBlock;
                     }
                 }
             }

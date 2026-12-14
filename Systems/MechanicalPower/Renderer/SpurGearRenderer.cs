@@ -172,6 +172,7 @@ namespace Vintagestory.GameContent.Mechanics
                     (float)(device.Position.InternalY - cameraPos.Y),
                     (float)(device.Position.Z - cameraPos.Z)
                 );
+                addStrainShake(device);
 
                 BEBehaviorMPAxle support = getSupport(gear, gear.Facing);
                 Vec3f axis = getAxisSign(gear.Facing);

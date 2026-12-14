@@ -32,8 +32,7 @@ namespace Vintagestory.GameContent.Mechanics
             base.Initialize(api, properties);
             resolveThroughShaftRenderBlock(api.World);
 
-            angleOffset = 180f / toothCount * GameMath.DEG2RAD * (Pos.X % 32 + Pos.Y % 32 + Pos.Z % 32)
-                + (spurBlock?.MeshPhaseDeg ?? 0f) * GameMath.DEG2RAD;
+            angleOffset = getAngleOffset();
 
             AxisSign = [0, 0, 0];
             switch (Facing.Index)
@@ -68,6 +67,19 @@ namespace Vintagestory.GameContent.Mechanics
         }
 
         public bool HasExtraExternalSpurFace(BlockFacing face) => extraDiscs.Has(face);
+
+        public override BlockFacing GetLoadGearFace(BlockFacing side, BlockFacing meshFace)
+        {
+            return side.IsAdjacent(Facing) && HasExternalSpurFace(meshFace) ? meshFace : null;
+        }
+
+        public override float GetMaxTorque(BlockFacing gearFace) => HasExtraExternalSpurFace(gearFace) ? extraDiscs.GetMaxTorque(gearFace) : base.GetMaxTorque(null);
+
+        public override void BreakFromOverload(BlockFacing gearFace)
+        {
+            if (HasExtraExternalSpurFace(gearFace)) RemoveExtraExternalSpur(gearFace, true);
+            else base.BreakFromOverload(gearFace);
+        }
 
         public bool TryAddExternalSpur(BlockFacing face, ItemStack gearStack, ref string failureCode)
         {
@@ -130,10 +142,15 @@ namespace Vintagestory.GameContent.Mechanics
         Block throughShaftRenderBlock;
         public bool HasThroughShaft => throughShaftStack?.Block is BlockAxle;
 
-        public bool TryAddThroughShaft(ItemStack axleStack)
+        public bool TryAddThroughShaft(ItemStack axleStack, ref string failureCode)
         {
             if (HasThroughShaft || axleStack?.Block is not BlockAxle axleBlock || ExternalSpurFaceCount > 1) return false;
             if (spurBlock?.HasCompatibleConnector(axleBlock) == false) return false;
+            if (!BlockMPBase.FitsShaftsAlong(Api.World, Position, Facing, BlockMPBase.GetShaftMaterial(axleStack)))
+            {
+                failureCode = "shaftmaterial";
+                return false;
+            }
 
             throughShaftStack = axleStack.Clone();
             throughShaftStack.StackSize = 1;
@@ -145,6 +162,8 @@ namespace Vintagestory.GameContent.Mechanics
         }
 
         public ItemStack GetThroughShaftDrop() => HasThroughShaft ? throughShaftStack.Clone() : null;
+
+        public override string GetShaftMaterial(BlockFacing face) => HasThroughShaft && face.Axis == Facing.Axis ? BlockMPBase.GetShaftMaterial(throughShaftStack) : null;
 
         public Block GetThroughShaftRenderBlock() => throughShaftRenderBlock;
 
@@ -232,6 +251,23 @@ namespace Vintagestory.GameContent.Mechanics
             }
 
             base.JoinNetwork(network);
+            angleOffset = getAngleOffset();
+        }
+        
+        float getAngleOffset()
+        {
+            if (isLargeGearPinion()) return 0;
+            return 180f / toothCount * GameMath.DEG2RAD * (Pos.X % 32 + Pos.Y % 32 + Pos.Z % 32)
+                + (spurBlock?.MeshPhaseDeg ?? 0f) * GameMath.DEG2RAD;
+        }
+
+        bool isLargeGearPinion()
+        {
+            foreach (BlockFacing side in BlockFacing.ALLFACES)
+            {
+                if (side.IsAdjacent(Facing) && getLargeGear(side) != null) return true;
+            }
+            return false;
         }
 
         public override bool JoinAndSpreadNetworkToNeighbours(ICoreAPI api, MechanicalNetwork network, MechPowerPath exitTurnDir, out Vec3i missingChunkPos)
@@ -244,7 +280,7 @@ namespace Vintagestory.GameContent.Mechanics
             if (activeFace == null) return true;
             if (forwardingFaces[activeFace.Index])
             {
-                network.ConnectLoad(exitTurnDir.LoadFrom, this);
+                network.ConnectLoad(exitTurnDir.LoadFrom, this, exitTurnDir.OutFacing, exitTurnDir.spurGearFace);
                 return true;
             }
 
@@ -254,7 +290,7 @@ namespace Vintagestory.GameContent.Mechanics
             try
             {
                 SetPropagationDirection(exitTurnDir);
-                network.ConnectLoad(exitTurnDir.LoadFrom, this);
+                network.ConnectLoad(exitTurnDir.LoadFrom, this, exitTurnDir.OutFacing, exitTurnDir.spurGearFace);
                 MechPowerPath[] paths = GetMechPowerExits(exitTurnDir);
                 BlockPos exitPos = new BlockPos(Position.dimension);
                 foreach (MechPowerPath path in paths)
@@ -331,9 +367,44 @@ namespace Vintagestory.GameContent.Mechanics
             {
                 if (!face.IsAdjacent(Facing)) continue;
                 if (tryGetMeshingToothCount(face, activeFace, out int otherTeeth)) paths.Add(createMeshedPath(face, activeFace, otherTeeth, entryDir));
+                else if (getLargeGear(face) is BEBehaviorMPLargeGear3m largeGear) paths.Add(largeGear.GetPinionEntryPath(this, face.Opposite));
             }
 
             return paths.ToArray();
+        }
+
+        BEBehaviorMPLargeGear3m getLargeGear(BlockFacing side)
+        {
+            BlockPos gearPos = Position.AddCopy(side, 2);
+            if (Api.World.BlockAccessor.GetBlock(gearPos) is not BlockLargeGear3m largeGear || largeGear.GetPinion(Api.World, gearPos, side.Opposite) != this) return null;
+            return largeGear.GetBEBehavior<BEBehaviorMPLargeGear3m>(gearPos);
+        }
+
+        public void ConnectLargeGear()
+        {
+            foreach (BlockFacing side in BlockFacing.ALLFACES)
+            {
+                if (!side.IsAdjacent(Facing) || getLargeGear(side) is not BEBehaviorMPLargeGear3m largeGear) continue;
+
+                MechanicalNetwork gearNetwork = largeGear.Network;
+                if (Network != null && (gearNetwork == null || Network.HasPowerProducer && !gearNetwork.HasPowerProducer))
+                {
+                    largeGear.JoinAndSpreadNetworkToNeighbours(Api, Network, largeGear.GetPinionEntryPath(this, side.Opposite), out _);
+                }
+                else if (gearNetwork != null && gearNetwork != Network)
+                {
+                    JoinAndSpreadNetworkToNeighbours(Api, gearNetwork, largeGear.GetPinionPath(this, side.Opposite), out _);
+                }
+            }
+        }
+
+        protected override bool spreadTo(ICoreAPI api, MechanicalNetwork network, BlockPos exitPos, MechPowerPath propagatePath, out Vec3i missingChunkPos)
+        {
+            if (propagatePath.OutFacing.IsAdjacent(Facing) && getLargeGear(propagatePath.OutFacing) != null)
+            {
+                exitPos.Add(propagatePath.OutFacing);
+            }
+            return base.spreadTo(api, network, exitPos, propagatePath, out missingChunkPos);
         }
 
         BlockFacing getActiveExternalFace(MechPowerPath entryDir)

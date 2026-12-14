@@ -1,10 +1,12 @@
 using ProtoBuf;
 using System.Collections.Generic;
+using System.Linq;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Common.Entities;
 using Vintagestory.API.Config;
 using Vintagestory.API.Server;
+using Vintagestory.API.Util;
 
 
 namespace Vintagestory.GameContent
@@ -23,6 +25,17 @@ namespace Vintagestory.GameContent
         /// Flips item code in provided slot to default state
         /// </summary>
         bool Unflip(Entity wearer, ItemSlot wearableSlot);
+
+        /// <summary>
+        /// Hotkey that will be used to flip wearable item.<br/>
+        /// Lang key for hotkey will be combination of 'hotkey-' string and this code.
+        /// </summary>
+        string HotkeyCode { get; }
+
+        /// <summary>
+        /// Default key assigned to hotkey. If multiple items specify different keys, only one will be used, and which one is undefined.
+        /// </summary>
+        GlKeys DefaultKey { get; }
     }
 
     /// <summary>
@@ -31,7 +44,10 @@ namespace Vintagestory.GameContent
     public class ModSystemFlippableWearable : ModSystem
     {
         [ProtoContract(ImplicitFields = ImplicitFields.AllPublic)]
-        private sealed class WearableFlipPacket { }
+        private sealed class WearableFlipPacket
+        {
+            public string Hotkey { get; set; } = "";
+        }
 
 
         private IClientNetworkChannel? clientChannel;
@@ -39,12 +55,8 @@ namespace Vintagestory.GameContent
         private ICoreClientAPI? clientApi;
 
 
-
         public override void StartClientSide(ICoreClientAPI api)
         {
-            api.Input.RegisterHotKey("flip-armor-bit", "Rise/Lower visor", GlKeys.U);
-            api.Input.SetHotKeyHandler("flip-armor-bit", TryFlipClientSide);
-
             clientChannel = api.Network.RegisterChannel("flippable-wearable-hotkey")
                 .RegisterMessageType<WearableFlipPacket>();
 
@@ -58,19 +70,27 @@ namespace Vintagestory.GameContent
                 .SetMessageHandler<WearableFlipPacket>(handleFlipPacket);
         }
 
-        public bool TryFlipClientSide(KeyCombination keys)
+        public override void AssetsFinalize(ICoreAPI api)
+        {
+            if (api.Side == EnumAppSide.Client)
+            {
+                gatherHotkeys(api).Distinct().Foreach(registerHotkey);
+            }
+        }
+
+        public bool TryFlipClientSide(KeyCombination keys, string hotketCode)
         {
             if (clientApi != null)
             {
-                TryFlip(clientApi, clientApi.World.Player);
+                TryFlip(clientApi, clientApi.World.Player, hotketCode);
             }
 
-            clientChannel?.SendPacket(new WearableFlipPacket());
+            clientChannel?.SendPacket(new WearableFlipPacket() { Hotkey = hotketCode });
 
             return true;
         }
 
-        public static bool TryFlip(ICoreAPI api, IPlayer wearer)
+        public static bool TryFlip(ICoreAPI api, IPlayer wearer, string hotkeyCode)
         {
             IInventory? inventory = wearer.InventoryManager?.GetOwnInventory(GlobalConstants.characterInvClassName);
 
@@ -83,7 +103,7 @@ namespace Vintagestory.GameContent
                 if (inventorySlot.Itemstack == null) continue;
 
                 IFlippableWearable? flippable = inventorySlot.Itemstack.Collectible.GetCollectibleInterface<IFlippableWearable>();
-                if (flippable != null)
+                if (flippable != null && flippable.HotkeyCode == hotkeyCode)
                 {
                     bool flipped = flippable.Flip(wearer.Entity, inventorySlot);
 
@@ -98,7 +118,7 @@ namespace Vintagestory.GameContent
                 ICombinedWearable? combined = inventorySlot.Itemstack.Collectible.GetCollectibleInterface<ICombinedWearable>();
                 if (combined != null)
                 {
-                    bool flippedAnyBits = FlipCombined(combined, inventorySlot, wearer);
+                    bool flippedAnyBits = FlipCombined(combined, inventorySlot, wearer, hotkeyCode);
 
                     if (flippedAnyBits)
                     {
@@ -110,7 +130,7 @@ namespace Vintagestory.GameContent
             return flippedAny;
         }
 
-        public static bool FlipCombined(ICombinedWearable combined, ItemSlot inventorySlot, IPlayer wearer)
+        public static bool FlipCombined(ICombinedWearable combined, ItemSlot inventorySlot, IPlayer wearer, string hotkeyCode)
         {
             if (inventorySlot.Itemstack == null) return false;
 
@@ -121,7 +141,7 @@ namespace Vintagestory.GameContent
             {
                 IFlippableWearable? flippable = bit.Stack.Collectible.GetCollectibleInterface<IFlippableWearable>();
 
-                if (flippable == null)
+                if (flippable == null || flippable.HotkeyCode != hotkeyCode)
                 {
                     resultingBits.Add(bit);
                     continue;
@@ -156,6 +176,33 @@ namespace Vintagestory.GameContent
 
 
 
-        private static void handleFlipPacket(IServerPlayer player, WearableFlipPacket packet) => TryFlip(player.Entity.Api, player);
+        private static void handleFlipPacket(IServerPlayer player, WearableFlipPacket packet) => TryFlip(player.Entity.Api, player, packet.Hotkey);
+
+        private void registerHotkey(string hotkeyCode)
+        {
+            if (clientApi == null) return;
+
+            GlKeys defaultKey = getDefaultKey(hotkeyCode, clientApi);
+            clientApi.Input.RegisterHotKey(hotkeyCode, Lang.Get("hotkey-" + hotkeyCode), defaultKey);
+            clientApi.Input.SetHotKeyHandler(hotkeyCode, keys => TryFlipClientSide(keys, hotkeyCode));
+        }
+
+        private IEnumerable<string> gatherHotkeys(ICoreAPI api)
+        {
+            return api.World.Collectibles
+                .Select(collectible => collectible.GetCollectibleInterface<IFlippableWearable>())
+                .OfType<IFlippableWearable>()
+                .Select(flippable => flippable.HotkeyCode);
+        }
+
+        private GlKeys getDefaultKey(string hotkey, ICoreAPI api)
+        {
+            return api.World.Collectibles
+                .Select(collectible => collectible.GetCollectibleInterface<IFlippableWearable>())
+                .OfType<IFlippableWearable>()
+                .Where(flippable => flippable.HotkeyCode == hotkey)
+                .Select(flippable => flippable.DefaultKey)
+                .First();
+        }
     }
 }

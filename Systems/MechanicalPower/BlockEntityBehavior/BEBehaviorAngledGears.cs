@@ -52,6 +52,26 @@ namespace Vintagestory.GameContent.Mechanics
 
         public int GearCount => gearStacks.Count;
 
+        public override BlockFacing GetLoadGearFace(BlockFacing side, BlockFacing meshFace)
+        {
+            return Block is BlockAngledGearMulti && HasGear(side) ? side : null;
+        }
+
+        public override float GetMaxTorque(BlockFacing gearFace) => gearFace == null ? base.GetMaxTorque(null) : gearStacks.GetMaxTorque(gearFace);
+
+        public override void BreakFromOverload(BlockFacing gearFace)
+        {
+            if (gearFace == null)
+            {
+                base.BreakFromOverload(gearFace);
+                return;
+            }
+
+            List<MechanicalNetwork> networks = GetConnectedNetworks();
+            Api.World.SpawnItemEntity(RemoveGear(gearFace), Position.ToVec3d().Add(0.5, 0.5, 0.5));
+            BlockAngledGearMulti.OnGearsRemoved(Api.World, Position, this, networks);
+        }
+
         public bool IsMultiGearJammed
         {
             get
@@ -524,7 +544,7 @@ namespace Vintagestory.GameContent.Mechanics
         public BlockFacing GetCollinearGearFace()
         {
             if (Block is not BlockAngledGearMulti) return null;
-            foreach (BlockFacing face in BlockFacing.ALLFACES)
+            foreach (BlockFacing face in BlockFacing.HORIZONTALS)
             {
                 if (HasGear(face) && HasGear(face.Opposite)) return face;
             }

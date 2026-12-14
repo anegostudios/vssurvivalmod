@@ -320,6 +320,7 @@ namespace Vintagestory.GameContent.Mechanics
 
             if (connectedToBlock == null || !fitsConnector(connectedToBlock) || !connectedToBlock.HasMechPowerConnectorAt(Api.World, pos, toFacing.Opposite, Block as BlockMPBase)) return false;
             BEBehaviorMPBase node = Api.World.BlockAccessor.GetBlockEntity(pos)?.GetBehavior<BEBehaviorMPBase>();
+            if (!fitsShaft(node, toFacing)) return false;
             newNetwork = connectedToBlock.GetNetwork(Api.World, pos);
             if (newNetwork != null)
             {
@@ -337,8 +338,8 @@ namespace Vintagestory.GameContent.Mechanics
                 curPath.AngleTransform = node.AngleTransform;
 
                 JoinNetwork(newNetwork, curPath);
-                newNetwork.ConnectLoad(node, this);
                 MechPowerPath[] paths = GetMechPowerExits(curPath);
+                newNetwork.ConnectLoad(this, node, toFacing, Array.Find(paths, path => path.OutFacing == toFacing)?.spurGearFace);
 
                 for (int i = 0; i < paths.Length; i++)
                 {
@@ -379,6 +380,20 @@ namespace Vintagestory.GameContent.Mechanics
         bool fitsConnector(IMechanicalPowerBlock other)
         {
             return (Block as BlockMPBase)?.HasCompatibleConnector(other as BlockMPBase) != false;
+        }
+
+        bool fitsShaft(BEBehaviorMPBase other, BlockFacing face)
+        {
+            string material = GetShaftMaterial(face);
+            return material == null || other?.AcceptsShaft(face.Opposite, material) != false;
+        }
+
+        public virtual string GetShaftMaterial(BlockFacing face) => null;
+
+        public bool AcceptsShaft(BlockFacing face, string material)
+        {
+            string ownMaterial = GetShaftMaterial(face);
+            return ownMaterial == null || material == null || ownMaterial == material;
         }
 
         public virtual void JoinNetwork(MechanicalNetwork network)
@@ -579,13 +594,22 @@ namespace Vintagestory.GameContent.Mechanics
             float? speed = getSpeedForDisplay(forPlayer);
             if (speed.HasValue) sb.AppendLine(Lang.Get("mechanical-speed-rpm", Math.Abs(speed.Value) * rpmPerSpeedUnit));
 
+            float strainedLoad = network?.GetStrainedLoad(Position) ?? 0;
+            if (strainedLoad > 0) sb.AppendLine(Lang.Get("mechanical-strained-load", strainedLoad));
+
             if (Api.World.EntityDebugMode)
             {
                 float effectiveRatio = EffectiveGearedRatio;
                 float inverseRatio = Math.Abs(effectiveRatio) > 0.000001f ? 1 / effectiveRatio : 0;
                 sb.AppendLine(string.Format("<font color='#ccc'>networkid: {0}  turnDir: {1}  {2}  {3:G3}</font>", NetworkId, propagationDir, network?.TurnDir.ToString(), gearedRatio));
                 sb.AppendLine(string.Format("<font color='#ccc'>speed: {0:G4}  avail torque: {1:G4}  torque sum: {2:G4}  resist sum: {3:G4}</font>", network?.Speed * effectiveRatio, network?.TotalAvailableTorque * inverseRatio, network?.NetworkTorque * inverseRatio, network?.NetworkResistance * inverseRatio));
-                sb.AppendLine(string.Format("<font color='#ccc'>local load: {0:G4}</font>", network?.GetLoad(this)));
+                if (network == null) return;
+
+                if (network.TryGetLoad(this, null, out float load)) sb.AppendLine(string.Format("<font color='#ccc'>local load: {0:G4}</font>", load));
+                foreach (BlockFacing face in BlockFacing.ALLFACES)
+                {
+                    if (network.TryGetLoad(this, face, out float gearLoad)) sb.AppendLine(string.Format("<font color='#ccc'>{0} gear load: {1:G4}</font>", face, gearLoad));
+                }
             }
         }
 
@@ -644,6 +668,15 @@ namespace Vintagestory.GameContent.Mechanics
 
         public virtual float GetRotationalInertia() => (Block as BlockMPBase)?.RotationalInertia ?? 1f;
 
+        public virtual BlockFacing GetLoadGearFace(BlockFacing side, BlockFacing meshFace) => null;
+
+        public virtual float GetMaxTorque(BlockFacing gearFace) => gearFace == null ? (Block as BlockMPBase)?.GetMaxTorque(placedStack) ?? 0 : 0;
+
+        public virtual void BreakFromOverload(BlockFacing gearFace)
+        {
+            Api.World.BlockAccessor.BreakBlock(Position, null);
+        }
+
         public virtual void DestroyJoin(BlockPos pos)
         {
         }
@@ -692,6 +725,7 @@ namespace Vintagestory.GameContent.Mechanics
             IMechanicalPowerBlock neibMechBlock = null;
             neibMechBlock = Api.World.BlockAccessor.GetBlock(neibPos) as IMechanicalPowerBlock;
             if (neibMechBlock != null && (!fitsConnector(neibMechBlock) || !neibMechBlock.HasMechPowerConnectorAt(Api.World, neibPos, powerOutFacing.Opposite, Block as BlockMPBase))) neibMechBlock = null;    // neibMechBlock might be an axle or angled gears pointing the wrong way, so with no available connector -> not on the same network
+            if (neibMechBlock != null && !fitsShaft(Api.World.BlockAccessor.GetBlockEntity(neibPos)?.GetBehavior<BEBehaviorMPBase>(), powerOutFacing)) neibMechBlock = null;
 
             MechanicalNetwork neibNetwork = neibMechBlock == null ? null : neibMechBlock.GetNetwork(Api.World, neibPos);
 
@@ -769,14 +803,14 @@ namespace Vintagestory.GameContent.Mechanics
                     {
                         GearingConflict = true;
                     }
-                    network.ConnectLoad(exitTurnDir.LoadFrom, this);
+                    network.ConnectLoad(exitTurnDir.LoadFrom, this, exitTurnDir.OutFacing, exitTurnDir.spurGearFace);
                 }
                 return true;
             }
 
             if (DEBUG) api.Logger.Notification("Spread to " + this.Position + " with direction " + exitTurnDir.OutFacing + (exitTurnDir.invert ? "-" : "") + " Network:" + network.networkId);
             JoinNetwork(network, exitTurnDir);
-            network.ConnectLoad(exitTurnDir.LoadFrom, this);
+            network.ConnectLoad(exitTurnDir.LoadFrom, this, exitTurnDir.OutFacing, exitTurnDir.spurGearFace);
             (Block as IMechanicalPowerBlock).DidConnectAt(api.World, Position, exitTurnDir.OutFacing.Opposite);
 
             MechPowerPath[] paths = GetMechPowerExits(exitTurnDir);
@@ -816,7 +850,7 @@ namespace Vintagestory.GameContent.Mechanics
                 return false;
             }
 
-            if (beMechBase != null && fitsConnector(mechBlock) && mechBlock.HasMechPowerConnectorAt(api.World, exitPos, propagatePath.OutFacing.Opposite, Block as BlockMPBase))
+            if (beMechBase != null && fitsConnector(mechBlock) && mechBlock.HasMechPowerConnectorAt(api.World, exitPos, propagatePath.OutFacing.Opposite, Block as BlockMPBase) && fitsShaft(beMechBase, propagatePath.OutFacing))
             {
                 beMechBase.Api = api;
                 propagatePath.LoadFrom = this;

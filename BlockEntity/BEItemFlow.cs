@@ -187,6 +187,7 @@ namespace Vintagestory.GameContent
                 BlockFacing outputFace = PushFaces[Api.World.Rand.Next(PushFaces.Length)];
                 int dir = stack.Attributes.GetInt("chuteDir", -1);
                 BlockFacing desiredDir = dir >= 0 && PushFaces.Contains(BlockFacing.ALLFACES[dir]) ? BlockFacing.ALLFACES[dir] : null;
+                BlockFacing receivedFromFace = dir >= 0 ? BlockFacing.ALLFACES[dir].Opposite : null;
 
                 // If we have a desired dir, try to go there
                 if (desiredDir != null)
@@ -208,7 +209,7 @@ namespace Vintagestory.GameContent
                                     if (!TryPushInto(outputFace) && PullFaces.Length > 0)
                                     {
                                         BlockFacing pullFace = PullFaces[Api.World.Rand.Next(PullFaces.Length)];
-                                        if (pullFace.IsHorizontal)
+                                        if (pullFace.IsHorizontal && pullFace != receivedFromFace)
                                         {
                                             if (!TryPushInto(pullFace))
                                             {
@@ -236,7 +237,8 @@ namespace Vintagestory.GameContent
                             if (PullFaces != null && PullFaces.Length > 0)
                             {
                                 BlockFacing pullFace = PullFaces[Api.World.Rand.Next(PullFaces.Length)];
-                                if (pullFace.IsHorizontal)
+                                
+                                if (pullFace.IsHorizontal && pullFace != receivedFromFace)
                                 {
                                     if (!TryPushInto(pullFace))
                                     {
@@ -335,11 +337,12 @@ namespace Vintagestory.GameContent
                 if ((sourceSlot?.Itemstack?.StackSize ?? 0) == 0) return false;  //seems FirstOrDefault() method can sometimes give a slot with stacksize == 0, weird
 
                 int horTravelled = sourceSlot.Itemstack.Attributes.GetInt("chuteQHTravelled");
-                int chuteDir = sourceSlot.Itemstack.Attributes.GetInt("chuteDir");
+                IAttribute chuteDir = sourceSlot.Itemstack.Attributes["chuteDir"];
+                IAttribute chuteQHTravelled = sourceSlot.Itemstack.Attributes["chuteQHTravelled"];
 
                 if (outputFace.IsHorizontal && horTravelled >= MaxHorizontalTravel) return false;  //chutes can't move items more than 1 block horizontally without a drop
 
-                // why is this here? this cases endless back and forth. Because GetAutoPushIntoSlot() will always fail then
+                // why is this here? this causes endless back and forth. Because GetAutoPushIntoSlot() will always fail then
                 sourceSlot.Itemstack.Attributes.RemoveAttribute("chuteQHTravelled");
                 sourceSlot.Itemstack.Attributes.RemoveAttribute("chuteDir");
 
@@ -380,6 +383,7 @@ namespace Vintagestory.GameContent
                             targetSlot.Itemstack.Attributes.RemoveAttribute("chuteDir");
                         }
 
+                        UpdateChuteAttributes(sourceSlot, chuteDir, chuteQHTravelled);
                         sourceSlot.MarkDirty();
                         targetSlot.MarkDirty();
                         MarkDirty(false);
@@ -391,15 +395,25 @@ namespace Vintagestory.GameContent
 
                         return true;
                     }
-                    else
-                    {
-                        //If the push failed, re-apply original chuteDir so that the itemStack still has it for next push attempt
-                        sourceSlot.Itemstack.Attributes.SetInt("chuteDir", chuteDir);
-                    }
                 }
+
+                UpdateChuteAttributes(sourceSlot, chuteDir, chuteQHTravelled);
             }
 
             return false;
+        }
+
+        // Preserve direction on failed pushes and on items left behind by a partial transfer
+        private static void UpdateChuteAttributes(ItemSlot sourceSlot, IAttribute chuteDir, IAttribute chuteQHTravelled)
+        {
+            if (sourceSlot.Empty) return;
+
+            ITreeAttribute attributes = sourceSlot.Itemstack.Attributes;
+            if (chuteDir != null) attributes["chuteDir"] = chuteDir;
+            else attributes.RemoveAttribute("chuteDir");
+
+            if (chuteQHTravelled != null) attributes["chuteQHTravelled"] = chuteQHTravelled;
+            else attributes.RemoveAttribute("chuteQHTravelled");
         }
 
         private bool TrySpitOut(BlockFacing outputFace)

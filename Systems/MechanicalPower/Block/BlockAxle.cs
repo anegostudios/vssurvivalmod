@@ -440,6 +440,8 @@ namespace Vintagestory.GameContent.Mechanics
                 }
             }
 
+            string shaftMaterial = GetShaftMaterial(itemstack);
+            bool shaftMismatch = false;
             foreach (BlockFacing face in BlockFacing.ALLFACES)
             {
                 BlockPos pos = blockSel.Position.AddCopy(face);
@@ -450,6 +452,12 @@ namespace Vintagestory.GameContent.Mechanics
                     BlockFacing faceOpposite = face.Opposite;
                     if (block.HasMechPowerConnectorAt(world, pos, faceOpposite, this))
                     {
+                        if (!FitsShaftsAlong(world, blockSel.Position, face, shaftMaterial))
+                        {
+                            shaftMismatch = true;
+                            continue;
+                        }
+
                         AssetLocation loc = CodeWithVariant("rotation", $"{faceOpposite.Code[0]}{face.Code[0]}");
                         Block toPlaceBlock = world.GetBlock(loc);
                         if (toPlaceBlock == null)
@@ -478,6 +486,11 @@ namespace Vintagestory.GameContent.Mechanics
                 }
             }
 
+            if (shaftMismatch)
+            {
+                failureCode = "shaftmaterial";
+                return false;
+            }
 
             if (base.TryPlaceBlock(world, byPlayer, itemstack, blockSel, ref failureCode))
             {

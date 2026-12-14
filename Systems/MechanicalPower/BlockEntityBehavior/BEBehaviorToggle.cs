@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Config;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Util;
@@ -18,6 +20,10 @@ namespace Vintagestory.GameContent.Mechanics
         ICoreClientAPI capi;
         string orientations;
         AssetLocation toggleStandLoc;
+        ItemStack toggleStack;
+        bool legacyToggleMigrated;
+
+        static readonly AssetLocation legacyToggleCode = new("helvehammertoggle");
 
         public BEBehaviorMPToggle(BlockEntity blockentity) : base(blockentity)
         {
@@ -60,6 +66,113 @@ namespace Vintagestory.GameContent.Mechanics
                     sides[1] = Position.AddCopy(BlockFacing.SOUTH);
                     break;
             }
+        }
+
+        public bool HasToggle => toggleStack?.Collectible != null;
+
+        public ItemStack GetToggleStack() => HasToggle ? toggleStack.Clone() : null;
+
+        public override string GetShaftMaterial(BlockFacing face) => ((BlockToggle)Block).IsOrientedTo(face) ? BlockMPBase.GetShaftMaterial(toggleStack) : null;
+
+        public bool TryInsertToggle(IPlayer byPlayer)
+        {
+            ItemSlot slot = byPlayer.InventoryManager.ActiveHotbarSlot;
+            if (HasToggle || slot.Empty || !slot.Itemstack.Collectible.GetTags(slot.Itemstack).Overlaps(((BlockToggle)Block).ToggleTag)) return false;
+            if (!BlockMPBase.FitsShaftsAlong(Api.World, Position, orients[0], BlockMPBase.GetShaftMaterial(slot.Itemstack)))
+            {
+                capi?.TriggerIngameError(this, "shaftmaterial", Lang.Get("placefailure-shaftmaterial"));
+                return false;
+            }
+
+            toggleStack = slot.Itemstack.Clone();
+            toggleStack.StackSize = 1;
+            if (byPlayer.WorldData.CurrentGameMode != EnumGameMode.Creative)
+            {
+                slot.TakeOut(1);
+                slot.MarkDirty();
+            }
+
+            Api.World.PlaySoundAt(Block.Sounds.Place, Position, -0.25, byPlayer);
+            updateShape(Api.World);
+            Blockentity.MarkDirty(true);
+
+            if (Api.Side == EnumAppSide.Server)
+            {
+                CreateJoinAndDiscoverNetwork(orients[0]);
+                CreateJoinAndDiscoverNetwork(orients[1]);
+                tryConnect(orients[0]);
+            }
+            return true;
+        }
+
+        protected override bool tryConnectToNetwork(BlockFacing toFacing, out Vec3i unloadedChunkPos)
+        {
+            unloadedChunkPos = null;
+            return HasToggle && base.tryConnectToNetwork(toFacing, out unloadedChunkPos);
+        }
+
+        protected override float? getSpeedForDisplay(IPlayer forPlayer) => HasToggle ? CurrentSpeed : null;
+
+        protected override CompositeShape GetShape() => HasToggle ? base.GetShape() : null;
+
+        protected override void updateShape(IWorldAccessor worldForResolve)
+        {
+            bool rendered = Shape != null;
+            base.updateShape(worldForResolve);
+            if (!rendered) manager?.AddDeviceForRender(this);
+        }
+
+        public override bool TryGetMaterialUvOffset(string textureCode, Vec2f offset)
+        {
+            ((BlockMPBase)Block).GetMaterialUvOffset(capi, toggleStack, textureCode, offset);
+            return true;
+        }
+
+        public override void FromTreeAttributes(ITreeAttribute tree, IWorldAccessor worldAccessForResolve)
+        {
+            legacyToggleMigrated = !tree.HasAttribute("toggleStack");
+            if (legacyToggleMigrated)
+            {
+                Item item = worldAccessForResolve.GetItem(legacyToggleCode);
+                toggleStack = item == null ? null : new ItemStack(item);
+            }
+            else
+            {
+                toggleStack = tree.GetItemstack("toggleStack");
+                toggleStack?.ResolveBlockOrItem(worldAccessForResolve);
+            }
+
+            base.FromTreeAttributes(tree, worldAccessForResolve);
+        }
+
+        public override void ToTreeAttributes(ITreeAttribute tree)
+        {
+            base.ToTreeAttributes(tree);
+            tree.SetItemstack("toggleStack", toggleStack);
+        }
+
+        public override void OnLoadCollectibleMappings(IWorldAccessor worldForNewMappings, Dictionary<int, AssetLocation> oldBlockIdMapping, Dictionary<int, AssetLocation> oldItemIdMapping, int schematicSeed, bool resolveImports)
+        {
+            base.OnLoadCollectibleMappings(worldForNewMappings, oldBlockIdMapping, oldItemIdMapping, schematicSeed, resolveImports);
+            
+            if (legacyToggleMigrated || toggleStack == null)
+            {
+                legacyToggleMigrated = false;
+                return;
+            }
+
+            if (!toggleStack.FixMapping(oldBlockIdMapping, oldItemIdMapping, worldForNewMappings))
+            {
+                toggleStack = null;
+                return;
+            }
+            toggleStack.Collectible.OnLoadCollectibleMappings(worldForNewMappings, new DummySlot(toggleStack), oldBlockIdMapping, oldItemIdMapping, resolveImports);
+        }
+
+        public override void OnStoreCollectibleMappings(Dictionary<int, AssetLocation> blockIdMapping, Dictionary<int, AssetLocation> itemIdMapping)
+        {
+            base.OnStoreCollectibleMappings(blockIdMapping, itemIdMapping);
+            toggleStack?.Collectible?.OnStoreCollectibleMappings(Api.World, new DummySlot(toggleStack), blockIdMapping, itemIdMapping);
         }
 
         public bool ValidHammerBase(BlockPos pos)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
+using Vintagestory.API.Server;
 
 #nullable disable
 
@@ -48,8 +49,11 @@ namespace Vintagestory.GameContent
 
             RegisterTreeType(bebr.TreeType);
 
-            double totalDays = api.World.Calendar.TotalDays;
+            ensureValidCalendarDates(api.World.Calendar.TotalDays);
+        }
 
+        private void ensureValidCalendarDates(double totalDays)
+        {
             if (TreePlantedTotalDays == 0)
             {
                 TreePlantedTotalDays = totalDays;
@@ -57,7 +61,7 @@ namespace Vintagestory.GameContent
             }
             else
             {
-                // In case this block was imported from another older world. In that case lastCheckAtTotalDays would be a future date.
+                // Schematics from older worlds can contain dates ahead of this world's calendar
                 TreePlantedTotalDays = Math.Min(TreePlantedTotalDays, totalDays);
                 LastRootTickTotalDays = Math.Min(LastRootTickTotalDays, totalDays);
             }
@@ -354,6 +358,9 @@ namespace Vintagestory.GameContent
 
             LastRootTickTotalDays = tree.GetDouble("lastRootTickTotalDays");
             TreePlantedTotalDays = tree.GetDouble("treePlantedTotalDays");
+
+            // A schematic import calls Initialize() first and only then FromTreeAttributes() >.<
+            if (Api is ICoreServerAPI) ensureValidCalendarDates(Api.World.Calendar.TotalDays);
         }
 
         public override void ToTreeAttributes(ITreeAttribute tree)

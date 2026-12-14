@@ -24,21 +24,10 @@ namespace Vintagestory.GameContent.Mechanics
         // Keeps the previous block entity state, such as hosted gears or the frame setting.
         public bool TryPlaceAt(IWorldAccessor world, IPlayer byPlayer, BlockPos pos, ItemStack axleStack, ItemStack frameStack, ref string failureCode)
         {
-            if (!world.Claims.TryAccess(byPlayer, pos, EnumBlockAccessFlags.BuildOrBreak))
-            {
-                byPlayer.InventoryManager.ActiveHotbarSlot.MarkDirty();
-                failureCode = "claimed";
-                return false;
-            }
+            if (!CanConvertAt(world, byPlayer, pos, ref failureCode)) return false;
 
             IBlockAccessor blockAccessor = world.BlockAccessor;
             BlockEntity? previousEntity = blockAccessor.GetBlockEntity(pos);
-            if (previousEntity?.GetBehavior<BlockEntityBehaviorCoverable>()?.WallStack != null)
-            {
-                failureCode = "notenoughspace";
-                return false;
-            }
-
             BEBehaviorMPAxle? axle = previousEntity?.GetBehavior<BEBehaviorMPAxle>();
             if (axle != null)
             {
@@ -50,12 +39,6 @@ namespace Vintagestory.GameContent.Mechanics
                         return false;
                     }
                 }
-            }
-
-            if (world.GetIntersectingEntities(pos, GetCollisionBoxes(blockAccessor, pos), e => e.IsInteractable).Length != 0)
-            {
-                failureCode = "entityintersecting";
-                return false;
             }
 
             TreeAttribute state = new();

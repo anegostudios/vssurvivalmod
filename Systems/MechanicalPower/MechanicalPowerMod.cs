@@ -61,11 +61,16 @@ namespace Vintagestory.GameContent.Mechanics
         IServerNetworkChannel serverNwChannel;
 
         public ICoreAPI Api;
+        // Scales every part's torque rating, 0 when parts never wear
+        public float WearLimitScale { get; private set; }
 
         MechPowerData data = new MechPowerData();
         readonly Dictionary<BlockPos, BEBehaviorMPBase> devicesByPosition = [];
         readonly Dictionary<string, MechanicalMaterialPalette> materialPalettes = [];
         SimpleParticleProperties smokeParticles;
+        const int loadHighlightSlot = 1500;
+        bool showLoads;
+        readonly Dictionary<BlockPos, float> loadRatios = [];
 
         public override bool ShouldLoad(EnumAppSide side)
         {
@@ -124,6 +129,42 @@ namespace Vintagestory.GameContent.Mechanics
             {
                 Renderer?.Dispose();
             };
+
+            api.ChatCommands.GetOrCreate("debug")
+                .BeginSubCommand("mechload")
+                    .WithDescription("Tint rated mechanical parts from green to red by their load against their limit")
+                    .WithArgs(api.ChatCommands.Parsers.OptionalBool("on"))
+                    .HandleWith(args =>
+                    {
+                        showLoads = args[0] is bool on ? on : !showLoads;
+                        if (showLoads) updateLoadHighlights(0);
+                        else capi.World.HighlightBlocks(capi.World.Player, loadHighlightSlot, [], []);
+                        return TextCommandResult.Success("mechanical load overlay " + (showLoads ? "on" : "off"));
+                    })
+                .EndSubCommand();
+            api.Event.RegisterGameTickListener(updateLoadHighlights, 500);
+            api.Event.RegisterGameTickListener(updateStrainWarnings, 500);
+        }
+
+        void updateStrainWarnings(float dt)
+        {
+            foreach (MechanicalNetwork network in data.networksById.Values) network.UpdateStrainWarnings();
+        }
+
+        void updateLoadHighlights(float dt)
+        {
+            if (!showLoads) return;
+
+            loadRatios.Clear();
+            foreach (MechanicalNetwork network in data.networksById.Values) network.AddLoadRatios(loadRatios);
+
+            List<int> colors = new(loadRatios.Count);
+            foreach (float ratio in loadRatios.Values)
+            {
+                float t = Math.Min(1, ratio);
+                colors.Add(ColorUtil.ColorFromRgba((int)(255 * t), (int)(255 * (1 - t)), 0, 100));
+            }
+            capi.World.HighlightBlocks(capi.World.Player, loadHighlightSlot, [.. loadRatios.Keys], colors);
         }
 
         // Blocks whose material textures resolve to the same images, such as each orientation of one part, share a palette.
@@ -213,6 +254,8 @@ namespace Vintagestory.GameContent.Mechanics
 
                 }
             }
+
+            foreach (MechanicalNetwork network in clone) network.BreakOverloadedPart();
         }
 
         protected void OnPacket(MechNetworkPacket networkMessage)
@@ -244,11 +287,24 @@ namespace Vintagestory.GameContent.Mechanics
         private void Event_SaveGameLoaded()
         {
             this.data = new MechPowerData();
+            loadWearLimitScale();
         }
 
         private void onLoaded()
         {
             Renderer = new MechNetworkRenderer(capi, this);
+            loadWearLimitScale();
+        }
+
+        // Read once, so changing the world setting needs a reload
+        void loadWearLimitScale()
+        {
+            WearLimitScale = Api.World.Config.GetString("mechanicalWearAndTear", "forgiving") switch
+            {
+                "off" => 0,
+                "realistic" => 0.75f,
+                _ => 1
+            };
         }
 
         internal void OnNodeRemoved(IMechanicalPowerDevice device)

@@ -1020,7 +1020,7 @@ namespace Vintagestory.GameContent
                 if (!currentblock.DisplacesLiquids(blockAcc, pos))
                 {
                     blockAcc.SetBlock(waterBlock.BlockId, pos, BlockLayersAccess.Fluid);
-                    ((IServerWorldAccessor)byEntity.World).TriggerDidPlaceBlock(((EntityPlayer)byEntity).Player, currentblock.BlockId, new BlockSelection(){Position = pos}, new ItemStack(waterBlock));
+                    (byEntity.World as IServerWorldAccessor)?.TriggerDidPlaceBlock(((EntityPlayer)byEntity).Player, currentblock.BlockId, new BlockSelection(){Position = pos}, new ItemStack(waterBlock));
                     blockAcc.TriggerNeighbourBlockUpdate(pos);
                     waterBlock.OnNeighbourBlockChange(byEntity.World, pos, secondPos);
                     blockAcc.MarkBlockDirty(pos);   // Maybe unnecessary to call this server side as this code will be called client-side anyhow

@@ -117,7 +117,7 @@ public class BEBehaviorDisplay : BEBehaviorContainer, ILongInteractable, IIntera
 
     public override void OnBlockPlaced(ItemStack byItemStack = null)
     {
-        displayStack = byItemStack?.Clone();
+        displayStack ??= byItemStack?.Clone();
         displayStack?.StackSize = 1;
     }
 

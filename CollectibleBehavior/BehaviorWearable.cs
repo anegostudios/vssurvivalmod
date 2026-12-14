@@ -10,17 +10,20 @@ using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Util;
 
-#nullable disable
+
 
 namespace Vintagestory.GameContent;
 
 public class CollectibleBehaviorWearable : CollectibleBehaviorWearableAttachment, IWearable, IWearableStatsSupplier
 {
-    private StatModifiers? StatModifers;
-    private ProtectionModifiers? ProtectionModifiers;
-    private AssetLocation[]? FootStepSounds;
-    private EnumCharacterDressType DressType;
-    private ICoreAPI api;
+    protected StatModifiers? statModifers { get; set; }
+    protected ProtectionModifiers? protectionModifiers { get; set; }
+    protected LegacyProtectionModifiers? legacyProtectionModifiers { get; set; }
+    protected AssetLocation[]? footStepSounds { get; set; }
+    protected EnumCharacterDressType dressType { get; set; } = EnumCharacterDressType.Unknown;
+    protected ICoreAPI? api { get; set; }
+
+#nullable disable
 
     public CollectibleBehaviorWearable(CollectibleObject collObj) : base(collObj)
     {
@@ -39,7 +42,7 @@ public class CollectibleBehaviorWearable : CollectibleBehaviorWearableAttachment
 
         string strdress = collObj.Attributes["clothescategory"].AsString();
         Enum.TryParse(strdress, true, out EnumCharacterDressType dt);
-        DressType = dt;
+        dressType = dt;
 
 
         JsonObject jsonObj = collObj.Attributes?["footStepSound"];
@@ -53,11 +56,11 @@ public class CollectibleBehaviorWearable : CollectibleBehaviorWearableAttachment
                 if (soundloc.EndsWith('*'))
                 {
                     loc.Path = loc.Path.TrimEnd('*');
-                    FootStepSounds = api.Assets.GetLocations(loc.Path, loc.Domain).ToArray();
+                    footStepSounds = api.Assets.GetLocations(loc.Path, loc.Domain).ToArray();
                 }
                 else
                 {
-                    FootStepSounds = new AssetLocation[] { loc };
+                    footStepSounds = new AssetLocation[] { loc };
                 }
             }
         }
@@ -67,23 +70,23 @@ public class CollectibleBehaviorWearable : CollectibleBehaviorWearableAttachment
         {
             try
             {
-                StatModifers = jsonObj.AsObject<StatModifiers>();
+                statModifers = jsonObj.AsObject<StatModifiers>();
             }
             catch (Exception e)
             {
                 api.World.Logger.Error("Failed loading statModifiers for item/block {0}. Will ignore.", collObj.Code);
                 api.World.Logger.Error(e);
-                StatModifers = null;
+                statModifers = null;
             }
         }
 
-        ProtectionModifiers defMods = null;
+        LegacyProtectionModifiers defMods = null;
         jsonObj = collObj.Attributes?["defaultProtLoss"];
         if (jsonObj?.Exists == true)
         {
             try
             {
-                defMods = jsonObj.AsObject<ProtectionModifiers>();
+                defMods = jsonObj.AsObject<LegacyProtectionModifiers>();
             }
             catch (Exception e)
             {
@@ -97,14 +100,43 @@ public class CollectibleBehaviorWearable : CollectibleBehaviorWearableAttachment
         {
             try
             {
-                ProtectionModifiers = jsonObj.AsObject<ProtectionModifiers>();
+                protectionModifiers = jsonObj.AsObject<ProtectionModifiers>();
+
+                // to use legacy ones if there is no protection
+                if (protectionModifiers?.ProtectionTiers.Count == 0)
+                {
+                    protectionModifiers = null;
+                }
             }
             catch (Exception e)
             {
                 api.World.Logger.Error("Failed loading protectionModifiers for item/block {0}. Will ignore.", collObj.Code);
                 api.World.Logger.Error(e);
-                ProtectionModifiers = null;
+                protectionModifiers = null;
             }
+        }
+
+        if (jsonObj?.Exists == true)
+        {
+            try
+            {
+                legacyProtectionModifiers = jsonObj.AsObject<LegacyProtectionModifiers>();
+            }
+            catch (Exception e)
+            {
+                api.World.Logger.Error("Failed loading legacy protectionModifiers for item/block {0}. Will ignore.", collObj.Code);
+                api.World.Logger.Error(e);
+                legacyProtectionModifiers = null;
+            }
+        }
+
+        if (legacyProtectionModifiers != null && legacyProtectionModifiers.PerTierFlatDamageReductionLoss == null)
+        {
+            legacyProtectionModifiers.PerTierFlatDamageReductionLoss = defMods?.PerTierFlatDamageReductionLoss;
+        }
+        if (legacyProtectionModifiers != null && legacyProtectionModifiers.PerTierRelativeProtectionLoss == null)
+        {
+            legacyProtectionModifiers.PerTierRelativeProtectionLoss = defMods?.PerTierRelativeProtectionLoss;
         }
     }
 
@@ -596,22 +628,22 @@ public class CollectibleBehaviorWearable : CollectibleBehaviorWearableAttachment
 
     public virtual EnumCharacterDressType GetDressType(ItemSlot slot)
     {
-        return DressType;
+        return dressType;
     }
 
     public virtual StatModifiers GetStatModifiers(ItemSlot slot)
     {
-        return StatModifers;
+        return statModifers;
     }
 
-    public virtual ProtectionModifiers GetProtectionModifiers(ItemSlot slot)
+    public virtual IProtectionModifiers GetProtectionModifiers(ItemSlot slot)
     {
-        return ProtectionModifiers;
+        return (protectionModifiers as IProtectionModifiers) ?? legacyProtectionModifiers;
     }
 
     public virtual AssetLocation[] GetFootStepSounds(ItemSlot slot)
     {
-        return FootStepSounds;
+        return footStepSounds;
     }
 
     public virtual float GetMaxWarmth(ItemSlot inslot)

@@ -79,7 +79,7 @@ namespace Vintagestory.GameContent
         {
             base.OnReceivedClientPacket(fromPlayer, packetId, packetData, ref perms);
 
-            if (packetId == 123)
+            if (packetId == 123 && perms.TryAccessingBlockAtPos(EnumBlockAccessFlags.BuildOrBreak, validatePickRange: true, "Locust Nest BE"))
             {
                 if (Api.World.Rand.NextDouble() < 0.25 && insideLocustCount > 0)
                 {

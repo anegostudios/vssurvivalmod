@@ -184,6 +184,16 @@ namespace Vintagestory.GameContent
                 {
                     entityShape.RemoveElements(twcshape.DisableElements);
                 }
+            }
+
+            bool cloned = true;
+            base.OnTesselation(ref entityShape, shapePathForLogging, ref cloned);
+
+            // Outfit textures take precedence over those loaded in the base method
+            for (int i = 0; i < outfitCodes.Length; i++)
+            {
+                var twcshape = cshapes[i];
+                if (twcshape == null) continue;
 
                 if (twcshape.OverrideTextures != null)
                 {
@@ -192,15 +202,10 @@ namespace Vintagestory.GameContent
                         var loc = val.Value;
                         entityShape.Textures[val.Key] = loc;
 
-                        textDict[val.Key] = CreateCompositeTexture(loc, capi, new SourceStringComponents("Outfit config file {0}, Outfit slot {1}, Outfit type {2}, Override Texture {3}", OutfitConfigFileName, OutfitSlots[i], OutfitCodes[i], val.Key));
+                        Properties.Client.Textures[val.Key] = CreateCompositeTexture(loc, capi, new SourceStringComponents("Outfit config file {0}, Outfit slot {1}, Outfit type {2}, Override Texture {3}", OutfitConfigFileName, OutfitSlots[i], OutfitCodes[i], val.Key));
                     }
                 }
             }
-
-            //entityShape.InitForAnimations(Api.Logger, shapePathForLogging, "head");   // unnecessary to InitForAnimations here as animations will be initialized, for "head", in the base.OnTesselation() call below, as cloned is true
-
-            bool cloned = true;
-            base.OnTesselation(ref entityShape, shapePathForLogging, ref cloned);
         }
 
 

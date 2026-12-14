@@ -223,6 +223,7 @@ namespace Vintagestory.GameContent
         {
             StorageProps = storageProps;
             forceStorageProps = true;
+            renderer?.UpdateOffsets();
         }
 
 
@@ -741,6 +742,8 @@ namespace Vintagestory.GameContent
                 this.StorageProps = StorageProps.Clone();
                 this.StorageProps.Layout = (EnumGroundStorageLayout)overrideLayout;
             }
+
+            renderer?.UpdateOffsets();
         }
 
         private void regenCollisionSelectionBox()

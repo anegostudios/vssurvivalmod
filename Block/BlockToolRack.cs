@@ -41,6 +41,13 @@ namespace Vintagestory.GameContent
             collectedToolTextures = false;
         }
 
+        public override void OnUnloaded(ICoreAPI api)
+        {
+            base.OnUnloaded(api);
+
+            collectedToolTextures = false;
+        }
+
 
 
         public override bool OnBlockInteractStart(IWorldAccessor world, IPlayer byPlayer, BlockSelection blockSel)

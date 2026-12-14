@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Config;
 using Vintagestory.API.MathTools;
 
 #nullable disable
@@ -172,6 +174,11 @@ namespace Vintagestory.GameContent.Mechanics
                 return axle?.GetHostedMeshingFace(world, pos, this) != null && !axle.IsAxialFace(face.Opposite);
             }
 
+            if (forBlock is BlockLargeGear3m largeGear)
+            {
+                return largeGear.GetPinion(world, pos.AddCopy(face, 2), face.Opposite)?.Position == pos;
+            }
+
             return forBlock is BlockSpurGear spurGear && meshesWithAt(world, pos, spurGear, pos.AddCopy(face));
         }
 
@@ -225,7 +232,8 @@ namespace Vintagestory.GameContent.Mechanics
             if (hotbarSlot?.Itemstack?.Block is BlockAxle)
             {
                 BEBehaviorMPSpurGear gearBeh = world.BlockAccessor.GetBlockEntity(blockSel.Position)?.GetBehavior<BEBehaviorMPSpurGear>();
-                if (gearBeh != null && gearBeh.TryAddThroughShaft(hotbarSlot.Itemstack))
+                string failureCode = "";
+                if (gearBeh != null && gearBeh.TryAddThroughShaft(hotbarSlot.Itemstack, ref failureCode))
                 {
                     if (byPlayer.WorldData.CurrentGameMode != EnumGameMode.Creative)
                     {
@@ -233,6 +241,12 @@ namespace Vintagestory.GameContent.Mechanics
                         hotbarSlot.MarkDirty();
                     }
                     world.PlaySoundAt(new AssetLocation("sounds/block/planks"), blockSel.Position, 0, byPlayer);
+                    return true;
+                }
+
+                if (!string.IsNullOrEmpty(failureCode))
+                {
+                    (api as ICoreClientAPI)?.TriggerIngameError(this, failureCode, Lang.Get($"placefailure-{failureCode}"));
                     return true;
                 }
             }
@@ -665,6 +679,7 @@ namespace Vintagestory.GameContent.Mechanics
             {
                 foreach (var face in possiblyNetworklessCandidates) selfBeh.tryConnect(face);
             }
+            (selfBeh as BEBehaviorMPSpurGear)?.ConnectLargeGear();
         }
 
 

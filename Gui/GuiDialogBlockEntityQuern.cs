@@ -1,4 +1,4 @@
-﻿using Cairo;
+using Cairo;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
@@ -10,6 +10,7 @@ namespace Vintagestory.GameContent
     public class GuiDialogBlockEntityQuern : GuiDialogBlockEntity
     {
         long lastRedrawMs;
+        EnumPosFlag? screenPos;
 
         protected override double FloatyDialogPosition => 0.75;
 
@@ -51,9 +52,22 @@ namespace Vintagestory.GameContent
             bgBounds.BothSizing = ElementSizing.FitToChildren;
             bgBounds.WithChildren(quernBounds);
 
+            if (screenPos == null)
+            {
+                screenPos = GetFreePos("smallblockgui");
+            }
+
             // 3. Finally Dialog
-            ElementBounds dialogBounds = ElementStdBounds.AutosizedMainDialog.WithAlignment(EnumDialogArea.RightMiddle)
-                .WithFixedAlignmentOffset(-GuiStyle.DialogToScreenPadding, 0);
+            ElementBounds dialogBounds = ElementStdBounds.AutosizedMainDialog
+                .WithFixedAlignmentOffset(IsRight((EnumPosFlag)screenPos) ? -GuiStyle.DialogToScreenPadding : GuiStyle.DialogToScreenPadding, 0)
+                .WithAlignment(IsRight((EnumPosFlag)screenPos) ? EnumDialogArea.RightMiddle : EnumDialogArea.LeftMiddle)
+            ;
+
+            if (!capi.Settings.Bool["immersiveMouseMode"])
+            {
+                dialogBounds.fixedOffsetY += 250 * YOffsetMul((EnumPosFlag)screenPos);
+                dialogBounds.fixedOffsetX += 250 * XOffsetMul((EnumPosFlag)screenPos);
+            }
 
             ClearComposers();
             SingleComposer = capi.Gui
@@ -139,6 +153,11 @@ namespace Vintagestory.GameContent
         {
             base.OnGuiOpened();
             Inventory.SlotModified += OnInventorySlotModified;
+
+            if (capi.Gui.GetDialogPosition(SingleComposer.DialogName) == null)
+            {
+                OccupyPos("smallblockgui", (EnumPosFlag)screenPos);
+            }
         }
 
         public override void OnGuiClosed()
@@ -149,6 +168,12 @@ namespace Vintagestory.GameContent
             SingleComposer.GetSlotGrid("outputslot").OnGuiClosed(capi);
 
             base.OnGuiClosed();
+
+            if (screenPos != null)
+            {
+                FreePos("smallblockgui", (EnumPosFlag)screenPos);
+                screenPos = null;
+            }
         }
     }
 }

@@ -117,9 +117,8 @@ public class ModSystemDevastationEffects : ModSystem, IRenderer
         capi = api;
         api.Event.PlayerDimensionChanged += Event_PlayerDimensionChanged;
 
-        dustParticles = new SimpleParticleProperties(1, 3, ColorUtil.ToRgba(40, 220, 220, 220), new Vec3d(), new Vec3d(),
+        dustParticles = new SimpleParticleProperties(1, 1, ColorUtil.ToRgba(40, 220, 220, 220), new Vec3d(), new Vec3d(),
             new Vec3f(-0.25f, -0.25f, -0.25f), new Vec3f(0.25f, 0.25f, 0.25f), 1, 1, 0.3f, 0.3f, EnumParticleModel.Quad);
-        dustParticles.MinQuantity = 0.1f;
         dustParticles.MinVelocity.Set(-0.05f, -0.4f, -0.05f);
         dustParticles.AddVelocity.Set(0, 0, 0);
         dustParticles.ParticleModel = EnumParticleModel.Quad;
@@ -682,8 +681,10 @@ public class ModSystemDevastationEffects : ModSystem, IRenderer
                     spawnPos.Set((int)plrPos.X + rndx + 0.5, (int)plrPos.Y + rndy + 0.001, (int)plrPos.Z + rndz + 0.5);
                     spawnPosi.Set((int)spawnPos.X, (int)spawnPos.Y, (int)spawnPos.Z);
 
-                    while (sapi.World.BlockAccessor.GetBlockBelow(spawnPosi).Id == 0 && spawnPos.Y > 0)
+                    while (spawnPos.Y > 0)
                     {
+                        var collBoxes = sapi.World.BlockAccessor.GetBlockBelow(spawnPosi)?.GetCollisionBoxes(sapi.World.BlockAccessor, spawnPosi);
+                        if (collBoxes != null && collBoxes.Length > 0) break;
                         spawnPosi.Y--;
                         spawnPos.Y--;
                     }

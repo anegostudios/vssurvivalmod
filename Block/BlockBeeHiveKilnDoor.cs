@@ -68,6 +68,12 @@ public class BlockBeeHiveKilnDoor : BlockGeneric
         return base.OnBlockInteractStart(world, byPlayer, blockSel);
     }
 
+    public override void OnBlockBroken(IWorldAccessor world, BlockPos pos, IPlayer byPlayer, float dropQuantityMultiplier = 1f)
+    {
+        (GetBEBehavior<BEBehaviorDoor>(pos)?.Blockentity as BlockEntityBeeHiveKiln)?.ApplyAccumulatedDamage();
+        base.OnBlockBroken(world, pos, byPlayer, dropQuantityMultiplier);
+    }
+
     public override ItemStack[] GetDrops(IWorldAccessor world, BlockPos pos, IPlayer byPlayer, float dropQuantityMultiplier = 1)
     {
         var itemStacks = base.GetDrops(world, pos, byPlayer, dropQuantityMultiplier);
@@ -76,6 +82,7 @@ public class BlockBeeHiveKilnDoor : BlockGeneric
 
         return itemStacks;
     }
+
     public override WorldInteraction[] GetPlacedBlockInteractionHelp(IWorldAccessor world, BlockSelection selection, IPlayer forPlayer)
     {
         var bebk = world.BlockAccessor.GetBlockEntity<BlockEntityBeeHiveKiln>(selection.Position);

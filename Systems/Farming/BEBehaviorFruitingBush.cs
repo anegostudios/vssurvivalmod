@@ -100,6 +100,8 @@ public class BEBehaviorFruitingBush : BlockEntityBehavior, IAnimalFoodSource, IL
 
     public FarmlandFastForwardUpdate onUpdate()
     {
+        if (BState.Growthstate == EnumFruitingBushGrowthState.Dead) return null;
+
         if (GetHealthState() != BState.PrevHealthState)
         {
             BState.MeshDirty = true;
@@ -119,6 +121,12 @@ public class BEBehaviorFruitingBush : BlockEntityBehavior, IAnimalFoodSource, IL
         return (hourIntervall, conds, lightGrowthSpeedFactor, _) =>
         {
             BState.TransitionHoursLeft -= hourIntervall * lightGrowthSpeedFactor;
+
+            if (conds.Temperature < bhBush.DieBelowTemperature)
+            {
+                setGrowthState(EnumFruitingBushGrowthState.Dead);
+                return;
+            }
 
             if (BState.Growthstate == EnumFruitingBushGrowthState.Dormant)
             {
@@ -217,7 +225,7 @@ public class BEBehaviorFruitingBush : BlockEntityBehavior, IAnimalFoodSource, IL
 
     public virtual double GetHoursForNextStage()
     {
-        if (BState.Growthstate == EnumFruitingBushGrowthState.Dormant) return 0; // Handled differently
+        if (BState.Growthstate is EnumFruitingBushGrowthState.Dormant or EnumFruitingBushGrowthState.Dead) return 0; // Handled differently
         var nf = bhBush.growthStageMonths[(int)BState.Growthstate];
         var mul = BState.Growthstate == EnumFruitingBushGrowthState.Ripe ? getRipeTimeMul() : 1 / bhBush.GrowthRateMul;
         return mul * nf.nextFloat() * Api.World.Calendar.DaysPerMonth * Api.World.Calendar.HoursPerDay;
@@ -251,6 +259,9 @@ public class BEBehaviorFruitingBush : BlockEntityBehavior, IAnimalFoodSource, IL
         var days = BState.TransitionHoursLeft / Api.World.Calendar.HoursPerDay;
         switch (BState.Growthstate)
         {
+            case EnumFruitingBushGrowthState.Dead:
+                dsc.AppendLine(Lang.Get("Looks dead from frost damage."));
+                break;
             case EnumFruitingBushGrowthState.Ripe:
                 dsc.AppendLine(Lang.Get("Fresh fruit for about {0:0.#} days.", days));
                 break;
@@ -269,8 +280,11 @@ public class BEBehaviorFruitingBush : BlockEntityBehavior, IAnimalFoodSource, IL
                 break;
         }
 
-        dsc.AppendLine(Lang.Get("healthstate-label", Lang.Get("healthstate-" + healthState.ToString().ToLowerInvariant())));
-        dsc.AppendLine(Lang.Get("growthstate-label", Lang.Get("growthstate-" + BState.Growthstate.ToString().ToLowerInvariant())));
+        if (BState.Growthstate != EnumFruitingBushGrowthState.Dead)
+        {
+            dsc.AppendLine(Lang.Get("healthstate-label", Lang.Get("healthstate-" + healthState.ToString().ToLowerInvariant())));
+            dsc.AppendLine(Lang.Get("growthstate-label", Lang.Get("growthstate-" + BState.Growthstate.ToString().ToLowerInvariant())));
+        }
 
         var bens = Api.World.BlockAccessor.GetBlockEntity<BlockEntitySoilNutrition>(Pos.DownCopy());
         if (bens != null)
@@ -280,10 +294,13 @@ public class BEBehaviorFruitingBush : BlockEntityBehavior, IAnimalFoodSource, IL
 
         addTraits(dsc, BState.Traits);
 
-        var yearsPassed = (Api.World.Calendar.TotalDays - BState.LastCuttingTakenTotalDays) / Api.World.Calendar.DaysPerYear;
-        if (yearsPassed < yearsBetweenCuttings)
+        if (BState.Growthstate != EnumFruitingBushGrowthState.Dead)
         {
-            dsc.AppendLine(Lang.Get("cutting-canbetaken-in-months", Math.Ceiling((yearsBetweenCuttings - yearsPassed) * 12)));
+            var yearsPassed = (Api.World.Calendar.TotalDays - BState.LastCuttingTakenTotalDays) / Api.World.Calendar.DaysPerYear;
+            if (yearsPassed < yearsBetweenCuttings)
+            {
+                dsc.AppendLine(Lang.Get("cutting-canbetaken-in-months", Math.Ceiling((yearsBetweenCuttings - yearsPassed) * 12)));
+            }
         }
     }
 
@@ -383,6 +400,8 @@ public class BEBehaviorFruitingBush : BlockEntityBehavior, IAnimalFoodSource, IL
 
     public bool OnBlockInteractStart(IWorldAccessor world, IPlayer byPlayer, BlockSelection blockSel, ref EnumHandling handling)
     {
+        if (BState.Growthstate == EnumFruitingBushGrowthState.Dead) return false;
+
         var besn = world.BlockAccessor.GetBlockEntity<BlockEntitySoilNutrition>(Pos.DownCopy());
         if (BState.WildBushState == null && besn?.OnBlockInteract(byPlayer) == true)
         {
@@ -589,7 +608,7 @@ public class BEBehaviorFruitingBush : BlockEntityBehavior, IAnimalFoodSource, IL
     #region Knife cutting
     public bool IsHarvestable(ItemSlot slot, Entity forEntity)
     {
-        return slot.Itemstack?.Collectible.GetTool(slot) == EnumTool.Knife && (Api.World.Calendar.TotalDays - BState.LastCuttingTakenTotalDays) / Api.World.Calendar.DaysPerYear >= yearsBetweenCuttings;
+        return BState.Growthstate != EnumFruitingBushGrowthState.Dead && slot.Itemstack?.Collectible.GetTool(slot) == EnumTool.Knife && (Api.World.Calendar.TotalDays - BState.LastCuttingTakenTotalDays) / Api.World.Calendar.DaysPerYear >= yearsBetweenCuttings;
     }
 
     public AssetLocation HarvestableSound => bhBush.HarvestingSound;

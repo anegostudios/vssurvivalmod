@@ -48,7 +48,7 @@ namespace Vintagestory.GameContent
             }
         }
 
-        
+
         public override WorldInteraction[] GetHeldInteractionHelp(ItemSlot inSlot)
         {
             return base.GetHeldInteractionHelp(inSlot).Append(new WorldInteraction()
@@ -77,7 +77,7 @@ namespace Vintagestory.GameContent
                 }
             }
 
-            return false;   
+            return false;
         }
 
         public override void OnHeldAttackStart(ItemSlot slot, EntityAgent byEntity, BlockSelection blockSel, EntitySelection entitySel, ref EnumHandHandling handling)
@@ -186,6 +186,11 @@ namespace Vintagestory.GameContent
         public override int GetToolMode(ItemSlot slot, IPlayer byPlayer, BlockSelection blockSelection)
         {
             return slot.Itemstack.Attributes.GetInt("toolMode", 0);
+        }
+
+        public override bool IsToolModeToggle(ItemSlot slot, IClientPlayer forPlayer, BlockSelection blockSelection)
+        {
+            return true;
         }
 
 

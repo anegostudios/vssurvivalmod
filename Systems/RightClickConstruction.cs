@@ -273,6 +273,18 @@ namespace Vintagestory.GameContent
 
                     if (!skipMatCost && ingred.SatisfiesAsIngredient(slot.Itemstack, false))
                     {
+                        if (ingred.StoreWildCard != null)
+                        {
+                            string variant = slot.Itemstack.Collectible.Variant[ingred.StoreWildCard];
+                            if (!storeWildCard.TryGetValue(ingred.StoreWildCard, out string firstVariant))
+                            {
+                                int available = hotbarinv.Where(other => !other.Empty && ingred.SatisfiesAsIngredient(other.Itemstack, false) && other.Itemstack.Collectible.Variant[ingred.StoreWildCard] == variant).Sum(other => other.StackSize);
+                                if (available < ingred.Quantity) continue;
+                                storeWildCard[ingred.StoreWildCard] = variant;
+                            }
+                            else if (firstVariant != variant) continue;
+                        }
+
                         int amountToTake = Math.Min(ingred.Quantity, slot.Itemstack.StackSize);
                         takeFrom.Add(new KeyValuePair<ItemSlot, int>(slot, amountToTake));
 
@@ -281,11 +293,6 @@ namespace Vintagestory.GameContent
                         {
                             requireIngreds.RemoveAt(i);
                             i--;
-
-                            if (ingred.StoreWildCard != null)
-                            {
-                                storeWildCard[ingred.StoreWildCard] = slot.Itemstack.Collectible.Variant[ingred.StoreWildCard];
-                            }
                         }
                     }
                     else if (skipMatCost)

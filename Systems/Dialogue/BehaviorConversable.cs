@@ -49,7 +49,6 @@ namespace Vintagestory.GameContent
         EntityTalkUtil talkUtilInst;
         IWorldAccessor world;
         EntityAgent eagent;
-        DialogueConfig dialogue;
         AssetLocation dialogueLoc;
 
         bool approachPlayer;
@@ -67,30 +66,20 @@ namespace Vintagestory.GameContent
 
             if (ControllerByPlayer.TryGetValue(player.PlayerUID, out DialogueController controller))
             {
-                foreach (var cmp in dialogue.components)
-                {
-                    cmp.SetReferences(controller, Dialog);
-                }
-
-                return controller;
+                controller.SetReferences(Dialog);
             }
             else
             {
-                dialogue = loadDialogue(dialogueLoc, player);
+                var dialogue = loadDialogue(dialogueLoc, player);
                 if (dialogue == null) return null;
 
                 controller = ControllerByPlayer[player.PlayerUID] = new DialogueController(world.Api, player, entity as EntityAgent, dialogue);
                 controller.DialogTriggers += Controller_DialogTriggers;
                 OnControllerCreated?.Invoke(controller);
-
-                foreach (var cmp in dialogue.components)
-                {
-                    cmp.SetReferences(controller, Dialog);
-                }
-
-                return controller;
+                controller.SetReferences(Dialog);
             }
 
+            return controller;
         }
 
         private int Controller_DialogTriggers(EntityAgent triggeringEntity, string value, JsonObject data)
@@ -715,6 +704,7 @@ namespace Vintagestory.GameContent
                     // No perms check, always allowed.
 
                     ControllerByPlayer.Remove(player.PlayerUID);
+                    entity.GetBehavior<EntityBehaviorTaskAI>()?.TaskManager.StopTask(typeof(AiTaskLookAtEntity));
 
                     break;
             }
@@ -722,6 +712,8 @@ namespace Vintagestory.GameContent
 
         private void beginConvoServer(IServerPlayer player)
         {
+            bhActivityDriven?.RememberActivityFacing();
+
             var controller = GetOrCreateController(player.Entity);
             controller.ContinueExecute();
         }

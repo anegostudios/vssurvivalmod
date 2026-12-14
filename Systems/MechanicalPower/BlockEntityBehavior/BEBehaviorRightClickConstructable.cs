@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -28,6 +29,7 @@ namespace Vintagestory.GameContent
         public bool IsComplete => rcc.CurrentCompletedStage == rcc.Stages.Length - 1;
         public int CurrentCompletedStage => rcc.CurrentCompletedStage;
         public int Stages => rcc.Stages.Length - 1;
+        public IReadOnlyDictionary<string, string> StoredWildCards => rcc.StoredWildCards;
 
         public override void Initialize(ICoreAPI api, JsonObject properties)
         {

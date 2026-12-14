@@ -441,7 +441,7 @@ namespace Vintagestory.GameContent
                 MarkDirty();
             }
 
-            if (processComplete || !IsFull || !hasLid())
+            if (processComplete || !IsFull || !HasLid)
             {
                 TickFuel();
                 return;
@@ -509,12 +509,11 @@ namespace Vintagestory.GameContent
         }
 
 
-        bool hasLid()
+        public bool HasLid => hasLid(Pos) && hasLid(Pos.AddCopy(blockScs.Orientation.Opposite));
+
+        private bool hasLid(BlockPos pos)
         {
-            return
-                Api.World.BlockAccessor.GetBlockAbove(Pos, 1, BlockLayersAccess.Solid).FirstCodePart() == "stonecoffinlid" &&
-                Api.World.BlockAccessor.GetBlockAbove(Pos.AddCopy(blockScs.Orientation.Opposite), 1, BlockLayersAccess.Solid).FirstCodePart() == "stonecoffinlid"
-            ;
+            return Api.World.BlockAccessor.GetBlockAbove(pos, 1, BlockLayersAccess.Solid).FirstCodePart() == "stonecoffinlid";
         }
 
         private bool OnAsyncParticleTick(float dt, IAsyncParticleManager manager)
@@ -646,7 +645,7 @@ namespace Vintagestory.GameContent
 
         public override bool OnTesselation(ITerrainMeshPool mesher, ITesselatorAPI tessThreadTesselator)
         {
-            if (hasLid()) return false;  // no need to tesselate contents if covered
+            if (HasLid) return false;  // no need to tesselate contents if covered
 
             Shape shape = capi.TesselatorManager.GetCachedShape(Block.Shape.Base);
 
@@ -681,7 +680,7 @@ namespace Vintagestory.GameContent
             if (IsFull)
             {
                 string code = "coffinlidmissing";
-                if (hasLid())
+                if (HasLid)
                 {
                     if (!StructureComplete)
                     {

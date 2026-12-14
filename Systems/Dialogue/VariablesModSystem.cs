@@ -61,7 +61,7 @@ namespace Vintagestory.GameContent
 
             api.ChatCommands.GetOrCreate("debug")
                 .BeginSubCommand("clearvariables")
-                .WithDescription("clearvariables")
+                .WithDescription("Clears all player, group and global variables server wide. Those are used to track story dialog progression and rewards given to players.")
                 .HandleWith(cmdClearVariables);
 
             OnDialogueControllerInit += setDefaultVariables;
@@ -72,6 +72,8 @@ namespace Vintagestory.GameContent
             VarData.GlobalVariables = new EntityVariables();
             VarData.PlayerVariables = new Dictionary<string, EntityVariables>();
             VarData.GroupVariables = new Dictionary<string, EntityVariables>();
+
+            sapi.Network.GetChannel("variable").BroadcastPacket(VarData);
             return TextCommandResult.Success("Variables cleared");
         }
 

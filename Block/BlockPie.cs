@@ -527,29 +527,25 @@ namespace Vintagestory.GameContent
         public static ItemStack? TakeSlice(ref ItemStack? stack)
         {
             if (stack == null) return null;
-            ItemStack outStack = stack.Clone();
 
             int size = stack.Attributes.GetAsInt("pieSize");
-            float servings = stack.Attributes.GetFloat("quantityServings");
-
-            if (size <= 1 && !outStack.Attributes.HasAttribute("quantityServings"))
+            float? servings = stack.Attributes.TryGetFloat("quantityServings");
+            if (!servings.HasValue)
             {
-                outStack.Attributes.SetFloat("quantityServings", 0.25f);
-                stack = null;
+                servings = size * 0.25f;
+                stack.Attributes.SetFloat("quantityServings", servings.Value);
             }
-            else
+
+            ItemStack outStack = stack.Clone();
+            if (size > 1)
             {
-                size--;
-                stack.Attributes.SetInt("pieSize", size);
-                if (stack.Attributes.HasAttribute("quantityServings"))
-                {
-                    stack.Attributes.SetFloat("quantityServings", servings - 0.25f);
-                }
-                else stack.Attributes.SetFloat("quantityServings", size * 0.25f);
+                stack.Attributes.SetInt("pieSize", --size);
+                stack.Attributes.SetFloat("quantityServings", servings.Value - 0.25f);
 
                 outStack.Attributes.SetInt("pieSize", 1);
                 outStack.Attributes.SetFloat("quantityServings", 0.25f);
             }
+            else stack = null;
 
             if (size == 1) stack?.Attributes.SetBool("bakeable", false);
             outStack.Attributes.SetBool("bakeable", false);

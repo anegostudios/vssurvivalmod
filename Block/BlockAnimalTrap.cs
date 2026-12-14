@@ -99,19 +99,35 @@ namespace Vintagestory.GameContent
         public override ItemStack[] GetDrops(IWorldAccessor world, BlockPos pos, IPlayer byPlayer, float dropQuantityMultiplier = 1)
         {
             var be = GetBlockEntity<BlockEntityAnimalTrap>(pos);
-            if (be?.TrapState == EnumTrapState.Trapped)
+            if (be == null) return base.GetDrops(world, pos, byPlayer, dropQuantityMultiplier);
+
+            var itemSlot = be.Inventory[0]!;
+            if (be.TrapState == EnumTrapState.Trapped)
             {
                 var jstack = Attributes["creatureContainer"].AsObject<JsonItemStack>();
-                if (be.Inventory[0].Empty && jstack != null)
+                if (itemSlot.Empty)
                 {
-                    jstack.Resolve(world, "creature container of " + Code);
-                    return [jstack.ResolvedItemstack];
-                }
-                return [];
-            }
-            if (be?.TrapState == EnumTrapState.Destroyed) return getDestroyedDrops(world, pos, byPlayer, dropQuantityMultiplier);
+                    // drop empty trap container
+                    if (jstack != null)
+                    {
+                        jstack.Resolve(world, "creature container of " + Code);
+                        return [jstack.ResolvedItemstack];
+                    }
 
-            return base.GetDrops(world, pos, byPlayer, dropQuantityMultiplier);
+                    return [];
+                }
+                // drop trap with creature in it
+                return [itemSlot.Itemstack];
+            }
+            if (be.TrapState == EnumTrapState.Destroyed) return getDestroyedDrops(world, pos, byPlayer, dropQuantityMultiplier);
+
+            var drops = base.GetDrops(world, pos, byPlayer, dropQuantityMultiplier);
+            // make sure to drop the bait if the trap is ready
+            if (be.TrapState == EnumTrapState.Ready && !itemSlot.Empty)
+            {
+                drops = [.. drops, itemSlot.Itemstack];
+            }
+            return drops;
         }
 
         private ItemStack[] getDestroyedDrops(IWorldAccessor world, BlockPos pos, IPlayer byPlayer, float dropQuantityMultiplier = 1)
@@ -235,6 +251,8 @@ namespace Vintagestory.GameContent
 
             base.OnBeforeRender(capi, itemstack, target, ref renderinfo);
         }
+
+
 
         public override WorldInteraction[] GetPlacedBlockInteractionHelp(IWorldAccessor world, BlockSelection selection, IPlayer forPlayer)
         {

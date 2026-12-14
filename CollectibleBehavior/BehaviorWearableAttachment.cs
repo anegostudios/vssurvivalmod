@@ -237,6 +237,7 @@ public class CollectibleBehaviorWearableAttachment : CollectibleBehavior, IConta
                 return null;
             }
 
+            armorShape.RemoveElements(compArmorShape.IgnoreElements);
             newShape.StepParentShape(armorShape, shapePath.ToShortString(), shapePathForLogging.ToShortString(), capi.Logger, (key, code) => { });
 
             if (compArmorShape.Overlays != null)
@@ -250,6 +251,7 @@ public class CollectibleBehaviorWearableAttachment : CollectibleBehavior, IConta
                         continue;
                     }
 
+                    oshape.RemoveElements(compArmorShape.IgnoreElements);
                     newShape.StepParentShape(oshape, overlay.Base.ToShortString(), shapePathForLogging.ToShortString(), capi.Logger, (key, Code) => { });
                 }
             }

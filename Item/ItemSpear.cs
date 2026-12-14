@@ -24,8 +24,8 @@ namespace Vintagestory.GameContent
                 bh = new CollectibleBehaviorAnimationAuthoritative(this);
                 bh.OnLoaded(api);
                 CollectibleBehaviors = CollectibleBehaviors.Append(bh);
-            }            
-        }    
+            }
+        }
 
         public override string GetHeldTpUseAnimation(ItemSlot activeHotbarSlot, Entity byEntity)
         {
@@ -65,6 +65,11 @@ namespace Vintagestory.GameContent
                 byEntity.Attributes.SetInt("aimingCancel", 1);
             }
 
+            if (GetBehavior<CollectibleBehaviorAnimationAuthoritative>()?.IsMeleeAttackMove == true)
+            {
+                (byEntity as EntityPlayer)?.IsPerformingMeleeAttack = false;
+            }
+
             return true;
         }
 
@@ -88,12 +93,12 @@ namespace Vintagestory.GameContent
 
             ItemStack stack = slot.TakeOut(1);
             slot.MarkDirty();
-            
+
             IPlayer byPlayer = null;
             if (byEntity is EntityPlayer) byPlayer = byEntity.World.PlayerByUid(((EntityPlayer)byEntity).PlayerUID);
 
             byEntity.World.PlaySoundAt(new AssetLocation("sounds/player/throw"), byEntity, byPlayer, false, 8);
-            
+
 
 
             EntityProperties type = byEntity.World.GetEntityType(new AssetLocation(Attributes["spearEntityCode"].AsString()));
@@ -118,14 +123,14 @@ namespace Vintagestory.GameContent
             var pitch = (byEntity as EntityPlayer).talkUtil.pitchModifier;
             byPlayer.Entity.World.PlaySoundAt(new AssetLocation("sounds/player/strike"), byPlayer.Entity, byPlayer, pitch * 0.9f + (float)api.World.Rand.NextDouble() * 0.2f, 16, 0.35f);
 
-            
+
         }
 
         public override void OnHeldAttackStop(float secondsPassed, ItemSlot slot, EntityAgent byEntity, BlockSelection blockSelection, EntitySelection entitySel)
         {
             if (GetBehavior<CollectibleBehaviorAnimationAuthoritative>()?.IsMeleeAttackMove == true)
             {
-                (byEntity as EntityPlayer).IsPerformingMeleeAttack = false;
+                (byEntity as EntityPlayer)?.IsPerformingMeleeAttack = false;
             }
         }
 

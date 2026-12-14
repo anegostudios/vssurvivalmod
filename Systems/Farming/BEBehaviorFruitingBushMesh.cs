@@ -41,6 +41,8 @@ public class BEBehaviorFruitingBushMesh : BlockEntityBehavior, ITexPositionSourc
     public FruitingBushState BState => Blockentity.GetBehavior<BEBehaviorFruitingBush>().BState;
     protected string randomVariant;
     protected string healthAndBerryState;
+    protected string[] dormantIgnoreElements;
+    protected string[] deadIgnoreElements;
 
     public BEBehaviorFruitingBushMesh(BlockEntity blockentity) : base(blockentity)
     {
@@ -50,6 +52,10 @@ public class BEBehaviorFruitingBushMesh : BlockEntityBehavior, ITexPositionSourc
     public override void Initialize(ICoreAPI api, JsonObject properties)
     {
         base.Initialize(api, properties);
+
+        dormantIgnoreElements = Block.Attributes["dormantIgnoreElements"].AsObject<string[]>(["Leaves/*"]);
+        deadIgnoreElements = Block.Attributes["deadIgnoreElements"].AsObject<string[]>(["Leaves/*"]);
+
         capi = api as ICoreClientAPI;
     }
 
@@ -133,6 +139,7 @@ public class BEBehaviorFruitingBushMesh : BlockEntityBehavior, ITexPositionSourc
                 healthAndBerryState = "empty";
                 break;
             case EnumFruitingBushGrowthState.Dormant:
+            case EnumFruitingBushGrowthState.Dead:
                 healthAndBerryState = "dormant";
                 break;
             case EnumFruitingBushGrowthState.Young:
@@ -207,19 +214,21 @@ public class BEBehaviorFruitingBushMesh : BlockEntityBehavior, ITexPositionSourc
 
     private MeshData createMesh(ITexPositionSource texSource, bool hasBerriesOrFlowers, bool isYoung, string berryStage, string healthState, int textureVariant, CompositeShape cshape)
     {
-        string[]? ignoreElements = null;
         textureMapping = createTextureMapping(capi, Block, isYoung, berryStage, healthState, hasBerriesOrFlowers, textureVariant);
 
         var loc = cshape.Base.Clone();
         var shape = capi.Assets.Get<Shape>(loc.WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json"));
 
-        if (BState.Growthstate == EnumFruitingBushGrowthState.Dormant && Block.Variant["type"] != "strawberry") ignoreElements = ignoreElements.Append(["Leaves/*"]);
-
         capi.Tesselator.TesselateShape(new TesselationMetaData()
         {
             TexSource = texSource,
             UsesColorMap = true,
-            IgnoreElements = ignoreElements,
+            IgnoreElements = BState.Growthstate switch
+            {
+                EnumFruitingBushGrowthState.Dormant => dormantIgnoreElements,
+                EnumFruitingBushGrowthState.Dead => deadIgnoreElements,
+                _ => []
+            },
             Rotation = cshape.RotateXYZCopy
         }, shape, out var bushMesh);
 

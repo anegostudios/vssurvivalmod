@@ -209,6 +209,7 @@ public class BEBehaviorMannequin : BEBehaviorRotatablePlaceable, IInteractableWi
         container.FromTreeAttributes(tree, worldAccessForResolve);
         placementIndex = tree.GetInt("placementIndex");
         placementOrder = (tree["placementOrder"] as IntArrayAttribute)?.value ?? new int[Inventory.Count].Fill(-1);
+        regenMesh();
     }
 
     public override void ToTreeAttributes(ITreeAttribute tree)
@@ -217,6 +218,19 @@ public class BEBehaviorMannequin : BEBehaviorRotatablePlaceable, IInteractableWi
         container.ToTreeAttributes(tree);
         tree.SetInt("placementIndex", placementIndex);
         tree["placementOrder"] = new IntArrayAttribute(placementOrder);
+    }
+
+    public override void OnStoreCollectibleMappings(Dictionary<int, AssetLocation> blockIdMapping, Dictionary<int, AssetLocation> itemIdMapping)
+    {
+        base.OnStoreCollectibleMappings(blockIdMapping, itemIdMapping);
+        container.OnStoreCollectibleMappings(blockIdMapping, itemIdMapping);
+    }
+
+    public override void OnLoadCollectibleMappings(IWorldAccessor worldForNewMappings, Dictionary<int, AssetLocation> oldBlockIdMapping, Dictionary<int, AssetLocation> oldItemIdMapping, int schematicSeed, bool resolveImports)
+    {
+        base.OnLoadCollectibleMappings(worldForNewMappings, oldBlockIdMapping, oldItemIdMapping, schematicSeed, resolveImports);
+        container.OnLoadCollectibleMappings(worldForNewMappings, oldBlockIdMapping, oldItemIdMapping, schematicSeed, resolveImports);
+        regenMesh();
     }
 
     public override bool OnTesselation(ITerrainMeshPool mesher, ITesselatorAPI tessThreadTesselator)

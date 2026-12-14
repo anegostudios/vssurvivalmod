@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Text;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
@@ -123,7 +124,7 @@ namespace Vintagestory.GameContent.Mechanics
                         paths[++index] = new MechPowerPath(ringFace, pathDir.gearingRatio * ratio, null, ringInvert, pathDir.AngleTransform);
                     }
                 }
-                return paths;
+                return addPinionPaths(paths);
             }
 
             MechPowerPath[] pathss = new MechPowerPath[2 + beg.CountGears(Api)];
@@ -139,7 +140,42 @@ namespace Vintagestory.GameContent.Mechanics
                     pathss[++index] = pathDir.PropagatedClone(ringFace, !invert);  // Ring outputs keep the input ratio.
                 }
             }
-            return pathss;
+            return addPinionPaths(pathss);
+        }
+
+        MechPowerPath[] addPinionPaths(MechPowerPath[] paths)
+        {
+            List<MechPowerPath> withPinions = null;
+            foreach (BlockFacing ringFace in ringFacings)
+            {
+                BEBehaviorMPSpurGear pinion = ((BlockLargeGear3m)Block).GetPinion(Api.World, Position, ringFace);
+                if (pinion == null) continue;
+                withPinions ??= [.. paths];
+                withPinions.Add(GetPinionPath(pinion, ringFace));
+            }
+            return withPinions?.ToArray() ?? paths;
+        }
+
+        public MechPowerPath GetPinionPath(BEBehaviorMPSpurGear pinion, BlockFacing ringFace)
+        {
+            float pinionRatio = GearedRatio * BlockLargeGear3m.RimTeeth / pinion.GetExternalSpurToothCount(pinion.Facing);
+            return new MechPowerPath(ringFace, pinionRatio, null, false, AngleTransform, propagationDir.Opposite, pinion.Facing) { LoadFrom = this };
+        }
+
+        public MechPowerPath GetPinionEntryPath(BEBehaviorMPSpurGear pinion, BlockFacing ringFace)
+        {
+            BlockFacing turnDir = pinion.GetPropagationDirection().Opposite;
+            float rimRatio = pinion.GearedRatio * pinion.GetExternalSpurToothCount(pinion.Facing) / BlockLargeGear3m.RimTeeth * ratio;
+            return new MechPowerPath(ringFace.Opposite, rimRatio, null, (turnDir == axleFacings[0]) ^ rimMirrored, pinion.AngleTransform, null, pinion.Facing) { LoadFrom = pinion };
+        }
+
+        protected override bool spreadTo(ICoreAPI api, MechanicalNetwork network, BlockPos exitPos, MechPowerPath propagatePath, out Vec3i missingChunkPos)
+        {
+            if (((BlockLargeGear3m)Block).GetPinion(api.World, Position, propagatePath.OutFacing) != null)
+            {
+                exitPos.Add(propagatePath.OutFacing);
+            }
+            return base.spreadTo(api, network, exitPos, propagatePath, out missingChunkPos);
         }
 
         public bool AngledGearNotAlreadyAdded(BlockPos position)

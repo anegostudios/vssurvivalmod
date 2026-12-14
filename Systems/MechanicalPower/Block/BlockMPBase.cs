@@ -13,6 +13,7 @@ namespace Vintagestory.GameContent.Mechanics
     public abstract class BlockMPBase : BlockGeneric, IMechanicalPowerBlock
     {
         public float RotationalInertia { get; private set; } = 1f;
+        public float MaxTorque { get; private set; } // 0 means the part never strains
         public EnumMechanicalPowerConnectorFlags ConnectorFlags { get; private set; } = EnumMechanicalPowerConnectorFlags.All;
         public bool UsesMaterialAttributes => materialProperties != null;
         public MechanicalMaterialProperties MaterialProperties => materialProperties;
@@ -21,10 +22,14 @@ namespace Vintagestory.GameContent.Mechanics
 
         MechanicalMaterialProperties materialProperties;
         string materialMeshCacheKey;
+        // Material group, such as wood, then the rating offset for each of its materials
+        Dictionary<string, Dictionary<string, float>> maxTorqueGains;
 
         public override void OnLoaded(ICoreAPI api)
         {
             RotationalInertia = Attributes?["mechanicalPower"]?["rotationalInertia"].AsFloat(RotationalInertia) ?? RotationalInertia;
+            MaxTorque = Attributes?["mechanicalPower"]?["maxTorque"].AsFloat() ?? 0;
+            maxTorqueGains = Attributes?["mechanicalPower"]?["maxTorqueGains"].AsObject<Dictionary<string, Dictionary<string, float>>>();
             string connectorFlags = Attributes?["mechanicalPower"]?["connectorFlags"].AsString();
             if (connectorFlags != null)
             {
@@ -34,6 +39,18 @@ namespace Vintagestory.GameContent.Mechanics
             materialProperties = MechanicalMaterialProperties.Load(api, this, Textures);
             if (UsesMaterialAttributes) materialMeshCacheKey = $"{Code}-materialMeshRefs";
             base.OnLoaded(api);
+        }
+
+        public float GetMaxTorque(ItemStack stack)
+        {
+            float maxTorque = MaxTorque;
+            if (maxTorqueGains == null || stack == null) return maxTorque;
+
+            foreach (var (group, gains) in maxTorqueGains)
+            {
+                if (stack.Attributes.GetString(group) is string material && gains.TryGetValue(material, out float gain)) maxTorque += gain;
+            }
+            return maxTorque;
         }
 
         public override void OnUnloaded(ICoreAPI api)
@@ -50,6 +67,20 @@ namespace Vintagestory.GameContent.Mechanics
         public bool HasCompatibleConnector(BlockMPBase other)
         {
             return other == null || (ConnectorFlags & other.ConnectorFlags) != 0;
+        }
+
+        // The shaftMaterial attribute names the material group a shaft is made from.
+        public static string GetShaftMaterial(ItemStack stack) => stack?.Attributes.GetString(stack.ItemAttributes?["shaftMaterial"].AsString("wood") ?? "wood");
+
+        public static bool FitsShaftAt(IWorldAccessor world, BlockPos pos, BlockFacing face, string material)
+        {
+            BEBehaviorMPBase neighbour = world.BlockAccessor.GetBlockEntity(new FastBlockPos(pos).Offset(face))?.GetBehavior<BEBehaviorMPBase>();
+            return neighbour?.AcceptsShaft(face.Opposite, material) != false;
+        }
+
+        public static bool FitsShaftsAlong(IWorldAccessor world, BlockPos pos, BlockFacing end, string material)
+        {
+            return FitsShaftAt(world, pos, end, material) && FitsShaftAt(world, pos, end.Opposite, material);
         }
 
         public abstract void DidConnectAt(IWorldAccessor world, BlockPos pos, BlockFacing face);
@@ -122,6 +153,30 @@ namespace Vintagestory.GameContent.Mechanics
                 bemp.Shape = Shape;
                 be.MarkDirty();
             }
+        }
+
+        protected bool CanConvertAt(IWorldAccessor world, IPlayer byPlayer, BlockPos pos, ref string failureCode)
+        {
+            if (!world.Claims.TryAccess(byPlayer, pos, EnumBlockAccessFlags.BuildOrBreak))
+            {
+                byPlayer.InventoryManager.ActiveHotbarSlot.MarkDirty();
+                failureCode = "claimed";
+                return false;
+            }
+
+            if (world.BlockAccessor.GetBlockEntity(pos)?.GetBehavior<BlockEntityBehaviorCoverable>()?.WallStack != null)
+            {
+                failureCode = "notenoughspace";
+                return false;
+            }
+
+            if (world.GetIntersectingEntities(pos, GetCollisionBoxes(world.BlockAccessor, pos), e => e.IsInteractable).Length != 0)
+            {
+                failureCode = "entityintersecting";
+                return false;
+            }
+
+            return true;
         }
 
         public string GetMaterialKey(ItemStack stack) => materialProperties?.GetMaterialKey(stack);

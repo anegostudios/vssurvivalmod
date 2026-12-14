@@ -642,7 +642,8 @@ namespace Vintagestory.GameContent
             api.RegisterBlockClass("BlockMPConsumer", typeof(BlockMPConsumer));
             api.RegisterBlockClass("BlockAxleArm", typeof(BlockAxleArm));
             api.RegisterBlockClass("BlockWaterwheel", typeof(BlockWaterWheel));
-
+            api.RegisterBlockClass("BlockLazyLoadShape", typeof(BlockLazyLoadShape));
+            api.RegisterBlockClass("BlockLoreMural", typeof(BlockLoreMural));
         }
 
 
@@ -807,6 +808,7 @@ namespace Vintagestory.GameContent
             api.RegisterCollectibleBehaviorClass("DropOnBreak", typeof(CollectibleBehaviorDropOnBreak));
             api.RegisterCollectibleBehaviorClass("TypedTexture", typeof(CollectibleBehaviorTypedTexture));
             api.RegisterCollectibleBehaviorClass("MechanicalMaterial", typeof(CollectibleBehaviorMechanicalMaterial));
+            api.RegisterCollectibleBehaviorClass("WaterWheelHub", typeof(CollectibleBehaviorWaterWheelHub));
             api.RegisterCollectibleBehaviorClass("Ammunition", typeof(CollectibleBehaviorAmmunition));
             api.RegisterCollectibleBehaviorClass("ArmorRepairTool", typeof(CollectibleBehaviorArmorRepairTool));
             api.RegisterCollectibleBehaviorClass("ArmorDisassemlyTool", typeof(CollectibleBehaviorArmorDisassemlyTool));
@@ -814,6 +816,11 @@ namespace Vintagestory.GameContent
             api.RegisterCollectibleBehaviorClass("ArmorTextureVariantFlipperTool", typeof(CollectibleBehaviorArmorTextureVariantFlipperTool));
             api.RegisterCollectibleBehaviorClass("ArmorCombinationTool", typeof(CollectibleBehaviorArmorCombinationTool));
             api.RegisterCollectibleBehaviorClass("EquippableWearable", typeof(CollectibleBehaviorEquippableWearable));
+            api.RegisterCollectibleBehaviorClass("ArmorBitDescription", typeof(CollectibleBehaviorArmorBitDescription));
+            api.RegisterCollectibleBehaviorClass("AttachableBit", typeof(CollectibleBehaviorAttachableBit));
+            api.RegisterCollectibleBehaviorClass("PlaceableEntity", typeof(CollectibleBehaviorPlaceableEntity));
+            api.RegisterCollectibleBehaviorClass("Repairable", typeof(CollectibleBehaviorRepairable));
+            api.RegisterCollectibleBehaviorClass("AttachableShapeTexturesFromAttributes", typeof(CollectibleBehaviorAttachableShapeTexturesFromAttributes));
         }
 
 

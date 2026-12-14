@@ -93,6 +93,12 @@ namespace Vintagestory.GameContent.Mechanics
             return getStack(face)?.Block as TGear;
         }
 
+        public float GetMaxTorque(BlockFacing face)
+        {
+            ItemStack stack = getStack(face);
+            return (stack?.Block as BlockMPBase)?.GetMaxTorque(stack) ?? 0;
+        }
+
         public ItemStack GetDrop(BlockFacing face)
         {
             ItemStack stack = getStack(face);

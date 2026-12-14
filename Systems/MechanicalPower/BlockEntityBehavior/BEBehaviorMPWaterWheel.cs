@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -35,6 +36,14 @@ namespace Vintagestory.GameContent.Mechanics
         protected override float TorqueFactor => flowRate;
         protected override float TorqueDirection => base.TorqueDirection * waterDirection;
 
+        ItemStack hubStack;
+        readonly Dictionary<string, (string Material, Vec2f Offset)> storedMaterialUvOffsets = new()
+        {
+            ["shaft"] = (null, new()),
+            ["hub"] = (null, new()),
+            ["wood"] = (null, new()),
+            ["metal"] = (null, new())
+        };
 
         public BEBehaviorMPWaterWheel(BlockEntity blockentity) : base(blockentity) { }
 
@@ -58,6 +67,63 @@ namespace Vintagestory.GameContent.Mechanics
         protected override CompositeShape GetShape()
         {
             return bebconstructable?.shape;
+        }
+
+        public override bool TryGetMaterialUvOffset(string textureCode, Vec2f offset)
+        {
+            if (!storedMaterialUvOffsets.TryGetValue(textureCode, out var stored)) return base.TryGetMaterialUvOffset(textureCode, offset);
+
+            string material = textureCode switch
+            {
+                "shaft" => PlacedStack?.Attributes.GetString("wood"),
+                "hub" => hubStack?.Collectible?.Variant["metal"],
+                _ => bebconstructable.StoredWildCards.GetValueOrDefault(textureCode)
+            };
+            if (material != stored.Material)
+            {
+                ((BlockMPBase)Block).GetMaterialUvOffset((ICoreClientAPI)Api, textureCode, material, stored.Offset);
+                storedMaterialUvOffsets[textureCode] = (material, stored.Offset);
+            }
+
+            offset.X = stored.Offset.X;
+            offset.Y = stored.Offset.Y;
+            return true;
+        }
+
+        public override string GetShaftMaterial(BlockFacing face) => face.Axis == ownFacing.Axis ? BlockMPBase.GetShaftMaterial(PlacedStack) : null;
+
+        public ItemStack GetHubStack() => hubStack?.Collectible == null ? null : hubStack.Clone();
+
+        public void SetHubStack(ItemStack stack)
+        {
+            hubStack = stack;
+            Blockentity.MarkDirty(true);
+        }
+
+        public override void FromTreeAttributes(ITreeAttribute tree, IWorldAccessor worldAccessForResolve)
+        {
+            base.FromTreeAttributes(tree, worldAccessForResolve);
+            hubStack = tree.GetItemstack("hubStack");
+            hubStack?.ResolveBlockOrItem(worldAccessForResolve);
+        }
+
+        public override void ToTreeAttributes(ITreeAttribute tree)
+        {
+            base.ToTreeAttributes(tree);
+            if (hubStack == null) tree.RemoveAttribute("hubStack");
+            else tree.SetItemstack("hubStack", hubStack);
+        }
+
+        public override void OnLoadCollectibleMappings(IWorldAccessor worldForNewMappings, Dictionary<int, AssetLocation> oldBlockIdMapping, Dictionary<int, AssetLocation> oldItemIdMapping, int schematicSeed, bool resolveImports)
+        {
+            base.OnLoadCollectibleMappings(worldForNewMappings, oldBlockIdMapping, oldItemIdMapping, schematicSeed, resolveImports);
+            if (hubStack?.FixMapping(oldBlockIdMapping, oldItemIdMapping, worldForNewMappings) == false) hubStack = null;
+        }
+
+        public override void OnStoreCollectibleMappings(Dictionary<int, AssetLocation> blockIdMapping, Dictionary<int, AssetLocation> itemIdMapping)
+        {
+            base.OnStoreCollectibleMappings(blockIdMapping, itemIdMapping);
+            hubStack?.Collectible?.OnStoreCollectibleMappings(Api.World, new DummySlot(hubStack), blockIdMapping, itemIdMapping);
         }
 
         public override float GetTorque(long tick, float speed, out float resistance)

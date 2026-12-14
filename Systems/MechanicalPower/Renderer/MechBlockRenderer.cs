@@ -16,6 +16,8 @@ namespace Vintagestory.GameContent.Mechanics
         public const int MaterialInstanceDataSize = InstanceDataSize + 2;
         public const int MaxInstances = 10100;
         public const int InstanceBufferSize = InstanceDataSize * MaxInstances;
+        // How far a part shakes at its torque limit, in blocks
+        const float strainShake = 0.01f;
 
         protected ICoreClientAPI capi;
 
@@ -170,10 +172,20 @@ namespace Vintagestory.GameContent.Mechanics
                 //double precision int-double subtraction is needed here (even though the desired result is a float).  
                 // It's needed to have enough significant figures in the result, as the integer size could be large e.g. 50000 but the difference should be small (can easily be less than 5)
                 tmp.Set((float)(dev.Position.X - pos.X), (float)(dev.Position.InternalY - pos.Y), (float)(dev.Position.Z - pos.Z));  
+                addStrainShake(dev);
 
                 UpdateLightAndTransformMatrix(i, tmp, dev.AngleRad % GameMath.TWOPI, dev);
                 i++;
             }
+        }
+
+        protected void addStrainShake(IMechanicalPowerRenderable dev)
+        {
+            float load = (dev as BEBehaviorMPBase)?.Network?.GetStrainedLoad(dev.Position) ?? 0;
+            if (load == 0) return;
+
+            float shake = strainShake * Math.Min(1, load * load) * (float)Math.Sin(capi.InWorldEllapsedMilliseconds * 0.06);
+            tmp.Add(shake, shake, shake);
         }
 
         protected abstract void UpdateLightAndTransformMatrix(int index, Vec3f distToCamera, float rotRad, IMechanicalPowerRenderable dev);

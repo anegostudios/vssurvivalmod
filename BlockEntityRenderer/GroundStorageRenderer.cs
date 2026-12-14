@@ -22,6 +22,10 @@ public class GroundStorageRenderer : IRenderer
     private bool check500;
     private bool check450;
 
+    Vec3f[] offs;
+    Vec4f color = new Vec4f(), glow = new Vec4f();
+
+
     public GroundStorageRenderer(ICoreClientAPI capi, BlockEntityGroundStorage groundStorage)
     {
         this.capi = capi;
@@ -29,6 +33,13 @@ public class GroundStorageRenderer : IRenderer
         capi.Event.RegisterRenderer(this, EnumRenderStage.Opaque);
         itemTemps = new int[groundStorage.Inventory.Count];
         UpdateTemps();
+        UpdateOffsets();
+    }
+
+    public void UpdateOffsets()
+    {
+        offs = new Vec3f[groundStorage.DisplayedItems];
+        groundStorage.GetLayoutOffset(offs);
     }
 
     public void OnRenderFrame(float deltaTime, EnumRenderStage stage)
@@ -50,10 +61,6 @@ public class GroundStorageRenderer : IRenderer
         var camPos = capi.World.Player.Entity.CameraPos;
 
         var prog = rpi.PreparedStandardShader(groundStorage.Pos.X, groundStorage.Pos.Y, groundStorage.Pos.Z);
-
-        var offs = new Vec3f[groundStorage.DisplayedItems];
-        groundStorage.GetLayoutOffset(offs);
-        var lightrgbs = capi.World.BlockAccessor.GetLightRGBs(groundStorage.Pos.X, groundStorage.Pos.Y, groundStorage.Pos.Z);
         rpi.GlDisableCullFace();
         rpi.GlToggleBlend(true);
 
@@ -68,7 +75,6 @@ public class GroundStorageRenderer : IRenderer
 
             if (stack == null || meshRef == null || meshRef.Disposed) continue;
 
-
             var glowColor = ColorUtil.GetIncandescenceColorAsColor4f(itemTemps[index]);
             var gi = GameMath.Clamp((itemTemps[index] - 500) / 3, 0, 255);
 
@@ -79,7 +85,7 @@ public class GroundStorageRenderer : IRenderer
                 .RotateY(groundStorage.MeshAngle)
                 .Translate(-0.5f, -0.5f, -0.5f)
                 .Translate(offs[index].X, offs[index].Y, offs[index].Z)
-                ;
+            ;
 
             var transform = groundStorage.ModelTransformsRenderer[index];
             if (transform != null)
@@ -90,10 +96,10 @@ public class GroundStorageRenderer : IRenderer
 
                 ModelMat
                     .Translate(dx, dy, dz)
-                    .RotateDeg(transform.Rotation.ToVec3f())
+                    .RotateDeg(transform.Rotation)
                     .Scale(transform.ScaleXYZ.X, transform.ScaleXYZ.Y, transform.ScaleXYZ.Z)
                     .Translate(-transform.Origin.X, -transform.Origin.Y, -transform.Origin.Z)
-                    ;
+                ;
             }
 
             if (stack.Class == EnumItemClass.Item && (stack.Item.Shape == null || stack.Item.Shape.VoxelizeTexture))
@@ -102,16 +108,15 @@ public class GroundStorageRenderer : IRenderer
                     .RotateX(GameMath.PIHALF)
                     .Scale(0.33f, 0.33f, 0.33f)
                     .Translate(0, -7.5f / 16f, 0f)
-                    ;
+                ;
             }
 
             prog.ModelMatrix = ModelMat.Values;
 
-            prog.TempGlowMode = 1; // stack.ItemAttributes?["tempGlowMode"].AsInt() ?? 0;
-            prog.RgbaLightIn = lightrgbs;
-            prog.RgbaGlowIn = new Vec4f(glowColor[0], glowColor[1], glowColor[2], gi / 255f);
+            prog.TempGlowMode = 1;
+            prog.RgbaGlowIn = glow.Set(glowColor[0], glowColor[1], glowColor[2], gi / 255f);
             prog.ExtraGlow = gi;
-            prog.AverageColor = ColorUtil.ToRGBAVec4f(capi.BlockTextureAtlas.GetAverageColor((stack.Item?.FirstTexture ?? stack.Block.FirstTextureInventory).Baked.TextureSubId));
+            prog.AverageColor = ColorUtil.ToRGBAVec4f(capi.BlockTextureAtlas.GetAverageColor((stack.Item?.FirstTexture ?? stack.Block.FirstTextureInventory).Baked.TextureSubId), ref color);
 
             rpi.RenderMultiTextureMesh(meshRef, "tex");
         }

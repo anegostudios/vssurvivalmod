@@ -1,241 +1,330 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Common.Entities;
 using Vintagestory.API.Util;
 
 
-namespace Vintagestory.GameContent
+namespace Vintagestory.GameContent;
+
+
+public class CollectibleBehaviorWearableBitAttachedShape : CollectibleBehavior, IWearableBitAttachedShape
 {
-    public class CollectibleBehaviorWearableBitAttachedShape : CollectibleBehavior, IWearableBitAttachedShape
+    public CollectibleBehaviorWearableBitAttachedShape(CollectibleObject collObj) : base(collObj)
     {
-        public CollectibleBehaviorWearableBitAttachedShape(CollectibleObject collObj) : base(collObj)
+    }
+
+
+
+    protected ICoreAPI? api;
+
+
+
+    public virtual void CollectElementsToDelete(WearableBitEntry bit, out string[] delteElements, out string[] keepElements)
+    {
+        ItemStack stack = bit.Stack;
+        ILayeredAttachableToEntity? attachableInterface = IAttachableToEntity.FromCollectible(stack.Collectible) as ILayeredAttachableToEntity;
+
+        if (attachableInterface == null)
         {
+            delteElements = [];
+            keepElements = [];
+            return;
         }
 
+        string slotCode = bit.SlotCode;
+        string layerCode = bit.LayerCode;
 
+        delteElements = [];
+        keepElements = [];
 
-        protected ICoreAPI? api;
-
-
-
-        public virtual void AddGearToShape(ITextureAtlasAPI targetAtlas, Shape entityShape, WearableBitEntry bit, string shapePathForLogging, ref string[]? willDeleteElements, IDictionary<string, CompositeTexture> collectedTextures, string additionalPrefix = "", float carrierDamageEffect = 0)
+        string[]? disableElements = attachableInterface.GetDisableElements(stack);
+        if (disableElements != null)
         {
-            ItemStack stack = bit.Stack;
+            disableElements = ResolveInventoryCodes(disableElements, layerCode, slotCode);
+            delteElements = delteElements.Append(disableElements);
+        }
 
-            ILayeredAttachableToEntity? attachableInterface = IAttachableToEntity.FromCollectible(stack.Collectible) as ILayeredAttachableToEntity;
+        string[]? keepElementsFromInterface = attachableInterface.GetKeepElements(stack);
+        if (keepElementsFromInterface != null)
+        {
+            keepElementsFromInterface = ResolveInventoryCodes(keepElementsFromInterface, layerCode, slotCode);
+            keepElements = keepElements.Append(keepElementsFromInterface);
+        }
 
-            if (attachableInterface == null || api is not ICoreClientAPI clientApi) return;
+        string[]? disabledElementsForSlot = stack.ItemAttributes?["attachableToEntity"]?["disableElementsBySlotCode"]?.FirstByWildcardKey(slotCode)?.AsArray<string>()?.OfType<string>().ToArray();
+        string[]? keepElementsForSlot = stack.ItemAttributes?["attachableToEntity"]?["keepElementsBySlotCode"]?.FirstByWildcardKey(slotCode)?.AsArray<string>()?.OfType<string>().ToArray();
+        string[]? disabledElementsForLayer = stack.ItemAttributes?["attachableToEntity"]?["disableElementsByLayerCode"]?.FirstByWildcardKey(layerCode)?.AsArray<string>()?.OfType<string>().ToArray();
+        string[]? keepElementsForLayer = stack.ItemAttributes?["attachableToEntity"]?["keepElementsByLayerCode"]?.FirstByWildcardKey(layerCode)?.AsArray<string>()?.OfType<string>().ToArray();
+        string[]? disabledElementsForLayerAndSlot = stack.ItemAttributes?["attachableToEntity"]?["disableElementsByLayerAndSlot"]?.FirstByWildcardKey(layerCode)?.FirstByWildcardKey(slotCode)?.AsArray<string>()?.OfType<string>().ToArray();
+        string[]? keepElementsForLayerAndSlot = stack.ItemAttributes?["attachableToEntity"]?["keepElementsByLayerAndSlot"]?.FirstByWildcardKey(layerCode)?.FirstByWildcardKey(slotCode)?.AsArray<string>()?.OfType<string>().ToArray();
 
-            shapePathForLogging = $"{shapePathForLogging} (when attaching: {stack.Collectible.Code})";
+        if (disabledElementsForSlot != null)
+        {
+            disabledElementsForSlot = ResolveInventoryCodes(disabledElementsForSlot, layerCode, slotCode);
+            delteElements = delteElements.Append(disabledElementsForSlot);
+        }
+        if (keepElementsForSlot != null)
+        {
+            keepElementsForSlot = ResolveInventoryCodes(keepElementsForSlot, layerCode, slotCode);
+            keepElements = keepElements.Append(keepElementsForSlot);
+        }
 
-            processDeleteElements(out string[] delteElements, out string[] keepElements, attachableInterface, bit);
+        if (disabledElementsForLayer != null)
+        {
+            disabledElementsForLayer = ResolveInventoryCodes(disabledElementsForLayer, layerCode, slotCode);
+            delteElements = delteElements.Append(disabledElementsForLayer);
+        }
+        if (keepElementsForLayer != null)
+        {
+            keepElementsForLayer = ResolveInventoryCodes(keepElementsForLayer, layerCode, slotCode);
+            keepElements = keepElements.Append(keepElementsForLayer);
+        }
 
-            willDeleteElements = willDeleteElements?.Append(delteElements).Except(keepElements).ToArray();
+        if (disabledElementsForLayerAndSlot != null)
+        {
+            disabledElementsForLayerAndSlot = ResolveInventoryCodes(disabledElementsForLayerAndSlot, layerCode, slotCode);
+            delteElements = delteElements.Append(disabledElementsForLayerAndSlot);
+        }
+        if (keepElementsForLayerAndSlot != null)
+        {
+            keepElementsForLayerAndSlot = ResolveInventoryCodes(keepElementsForLayerAndSlot, layerCode, slotCode);
+            keepElements = keepElements.Append(keepElementsForLayerAndSlot);
+        }
+    }
 
-            //entityShape.RemoveElements(delteElements, shapePathForLogging, api); // why remove here is they will be removed using willDeleteElements later?
+    public virtual void CollectAndInsertTextures(ITextureAtlasAPI targetAtlas, WearableBitEntry bit, Dictionary<string, AssetLocation> attachedShapeTextureLocations, out Dictionary<string, CompositeTexture> collectedTextures)
+    {
+        collectedTextures = [];
 
-            float bitDamageEffect = 0;
-            if (stack.ItemAttributes?["visibleDamageEffect"].AsBool() == true)
+        if (api == null) return;
+
+        Dictionary<string, CompositeTexture> attachedShapeTextures = InsertTextures(targetAtlas, attachedShapeTextureLocations, api);
+        foreach ((string code, CompositeTexture texture) in attachedShapeTextures)
+        {
+            collectedTextures[code] = texture;
+        }
+
+        Dictionary<string, CompositeTexture> textures = CollectTextures(bit);
+        textures = InsertTextures(targetAtlas, textures, api);
+        foreach ((string code, CompositeTexture texture) in textures)
+        {
+            collectedTextures[code] = texture;
+        }
+    }
+
+    public virtual float GetDamageEffect(WearableBitEntry bit, float carrierDamageEffect = 0)
+    {
+        float bitDamageEffect = 0;
+        if (bit.Stack.ItemAttributes?["visibleDamageEffect"].AsBool() == true)
+        {
+            bitDamageEffect = Math.Max(0, 1 - (float)bit.Stack.Collectible.GetRemainingDurability(bit.Stack) / bit.Stack.Collectible.GetMaxDurability(bit.Stack) * 1.1f);
+        }
+        float damageEffect = Math.Clamp(carrierDamageEffect + bitDamageEffect, 0, 1);
+
+        return damageEffect;
+    }
+
+    public virtual string GetPrefixCode(WearableBitEntry bit, Entity? forEntity = null)
+    {
+        ILayeredAttachableToEntity? attachableInterface = IAttachableToEntity.FromCollectible(bit.Stack.Collectible) as ILayeredAttachableToEntity;
+
+        if (attachableInterface == null) return "";
+
+        string prefixCode = attachableInterface.GetTexturePrefixCode(bit.Stack) ?? "";
+        prefixCode = $"{prefixCode}-{bit.SlotCode}-{bit.LayerCode}{Shape.RemoveElementPrefixDelimeter}";
+
+        return prefixCode;
+    }
+
+    public virtual bool CollectShapesToAttach(
+        WearableBitEntry bit,
+        string prefixCode,
+        float damageEffect,
+        Entity? forEntity,
+        [NotNullWhen(true)] out Shape? gearShape,
+        [NotNullWhen(true)] out Shape[]? overlayShapes,
+        [NotNullWhen(true)] out Dictionary<string, AssetLocation>? attachedShapeTextures)
+    {
+        attachedShapeTextures = null;
+
+        collectShape(prefixCode, damageEffect, forEntity, bit, out gearShape, out overlayShapes);
+
+        if (gearShape == null) return false;
+
+        overlayShapes ??= [];
+        attachedShapeTextures = [];
+
+        if (gearShape.Textures != null)
+        {
+            foreach ((string code, AssetLocation texture) in gearShape.Textures)
             {
-                bitDamageEffect = Math.Max(0, 1 - (float)stack.Collectible.GetRemainingDurability(stack) / stack.Collectible.GetMaxDurability(stack) * 1.1f);
+                attachedShapeTextures[code] = texture;
             }
-            float damageEffect = Math.Clamp(carrierDamageEffect + bitDamageEffect, 0, 1);
+        }
 
-            string texturePrefixCode = attachableInterface.GetTexturePrefixCode(stack) ?? "";
-
-            texturePrefixCode = $"{additionalPrefix}{texturePrefixCode}-{bit.SlotCode}-{bit.LayerCode}{Shape.RemoveElementPrefixDelimeter}";
-
-            Shape? gearShape = null;
-            AssetLocation? shapePath = null;
-            CompositeShape? compGearShape = null;
-
-            IWearableShapeSupplier? wearableShapeSupplier = stack.Collectible.GetCollectibleInterface<IWearableShapeSupplier>();
-            if (wearableShapeSupplier != null)
+        foreach (Shape overlayShape in overlayShapes)
+        {
+            if (overlayShape.Textures != null)
             {
-                gearShape = wearableShapeSupplier.GetShape(stack, clientApi.World.Player.Entity, texturePrefixCode);
-            }
-
-            if (gearShape == null)
-            {
-                compGearShape = attachableInterface.GetAttachedShape(stack, clientApi.World.Player.Entity, bit.SlotCode, bit.LayerCode);
-
-                if (compGearShape == null) return;
-
-                shapePath = compGearShape.Base.CopyWithPathPrefixAndAppendixOnce("shapes/", ".json");
-
-                gearShape = Shape.TryGet(clientApi, shapePath);
-                if (gearShape == null)
+                foreach ((string code, AssetLocation texture) in overlayShape.Textures)
                 {
-                    clientApi.World.Logger.Warning($"Entity attachable shape {compGearShape.Base} defined in {stack.Class} {stack.Collectible.Code} not found or errored, was supposed to be at {shapePath}. Shape will be invisible.");
-                    return;
+                    attachedShapeTextures[code] = texture;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    public override void OnLoaded(ICoreAPI api)
+    {
+        this.api = api;
+    }
+
+
+    protected virtual void collectShape(string prefixCode, float damageEffect, Entity? forEntity, WearableBitEntry bit, out Shape? gearShape, out Shape[]? overlayShapes)
+    {
+        gearShape = null;
+        overlayShapes = null;
+
+        ItemStack stack = bit.Stack;
+        ILayeredAttachableToEntity? attachableInterface = IAttachableToEntity.FromCollectible(stack.Collectible) as ILayeredAttachableToEntity;
+
+        if (attachableInterface == null || api == null) return;
+
+        IWearableShapeSupplier? wearableShapeSupplier = stack.Collectible.GetCollectibleInterface<IWearableShapeSupplier>();
+        if (wearableShapeSupplier != null)
+        {
+            gearShape = wearableShapeSupplier.GetShape(stack, forEntity, prefixCode);
+        }
+
+        if (gearShape != null) return;
+
+        CompositeShape? compGearShape = attachableInterface.GetAttachedShape(stack, forEntity, bit.SlotCode, bit.LayerCode);
+
+        if (compGearShape == null) return;
+
+        AssetLocation shapePath = compGearShape.Base.CopyWithPathPrefixAndAppendixOnce("shapes/", ".json");
+
+        gearShape = Shape.TryGet(api, shapePath);
+        if (gearShape == null)
+        {
+            api.World.Logger.Warning($"Entity attachable shape {compGearShape.Base} defined in {stack.Class} {stack.Collectible.Code} not found or errored, was supposed to be at {shapePath}. Shape will be invisible.");
+            return;
+        }
+
+        gearShape.SubclassForStepParenting(prefixCode, damageEffect);
+        gearShape.ResolveReferences(api.World.Logger, shapePath);
+
+        List<Shape> collectedOverlayShapes = [];
+        if (compGearShape?.Overlays != null)
+        {
+            foreach (CompositeShape overlay in compGearShape.Overlays)
+            {
+                Shape overlayShape = Shape.TryGet(api, overlay.Base.CopyWithPathPrefixAndAppendixOnce("shapes/", ".json"));
+                if (overlayShape == null)
+                {
+                    api.World.Logger.Warning("Entity attachable shape {0} overlay {4} defined in {1} {2} not found or errored, was supposed to be at {3}. Shape will be invisible.", compGearShape.Base, stack.Class, stack.Collectible.Code, shapePath, overlay.Base);
+                    continue;
                 }
 
-                gearShape.SubclassForStepParenting(texturePrefixCode, damageEffect);
-                gearShape.ResolveReferences(clientApi.World.Logger, shapePath);
+                overlayShape.SubclassForStepParenting(prefixCode, damageEffect);
+                overlayShape.ResolveReferences(api.World.Logger, overlay.Base);
+
+                collectedOverlayShapes.Add(overlayShape);
             }
+        }
 
-            Dictionary<string, CompositeTexture> texturesToCollect = [];
-            attachableInterface.CollectTextures(stack, gearShape, texturePrefixCode, texturesToCollect);
+        overlayShapes = collectedOverlayShapes.ToArray();
+    }
 
-            IDictionary<string, CompositeTexture>? attachedTextures = attachableInterface.GetAttachedTextures(stack, clientApi.World.Player.Entity, bit.SlotCode, bit.LayerCode);
+    protected virtual Dictionary<string, CompositeTexture> CollectTextures(WearableBitEntry bit, Entity? forEntity = null)
+    {
+        Dictionary<string, CompositeTexture> texturesToCollect = [];
+
+        ILayeredAttachableToEntity? attachable = IAttachableToEntity.FromCollectible(bit.Stack.Collectible) as ILayeredAttachableToEntity;
+        if (attachable != null)
+        {
+            IDictionary<string, CompositeTexture>? attachedTextures = attachable.GetAttachedTextures(bit.Stack, forEntity, bit.SlotCode, bit.LayerCode);
             if (attachedTextures != null)
             {
-                IItemTextureAtlasAPI itemAtlas = clientApi.ItemTextureAtlas;
-                foreach ((_, CompositeTexture texture) in attachedTextures)
-                {
-                    if (texture.Baked != null) continue;
-                    itemAtlas.GetOrInsertTexture(texture, out int textureSubid, out _);
-                    if (texture.Baked != null)
-                    {
-                        texture.Baked.TextureSubId = textureSubid;
-                    }
-                }
-
                 foreach ((string textureCode, CompositeTexture? compositeTexutre) in attachedTextures)
                 {
-                    texturesToCollect[texturePrefixCode + textureCode] = compositeTexutre;
+                    texturesToCollect[textureCode] = compositeTexutre;
                 }
             }
+        }
 
-
-            entityShape.StepParentShape(
-                gearShape,
-                (compGearShape?.Base.ToString() ?? "Custom texture from ItemWearableShapeSupplier") + $" defined in {stack.Class} {stack.Collectible.Code}",
-                shapePathForLogging,
-                clientApi.World.Logger,
-                (textureCode, textureLocation) => addTexture(clientApi, textureCode, textureLocation, collectedTextures, texturePrefixCode, targetAtlas)
-            );
-
-
-            if (compGearShape?.Overlays != null)
+        IAttachableShapeTextures? attachableTexturesProvider = bit.Stack.Collectible.GetCollectibleInterface<IAttachableShapeTextures>();
+        if (attachableTexturesProvider != null)
+        {
+            attachableTexturesProvider.CollectTextures(bit.Stack, out Dictionary<string, CompositeTexture>? attachableTextures);
+            if (attachableTextures != null)
             {
-                foreach (CompositeShape overlay in compGearShape.Overlays)
+                foreach ((string textureCode, CompositeTexture texture) in attachableTextures)
                 {
-                    Shape overlayShape = Shape.TryGet(clientApi, overlay.Base.CopyWithPathPrefixAndAppendixOnce("shapes/", ".json"));
-                    if (overlayShape == null)
-                    {
-                        clientApi.World.Logger.Warning("Entity attachable shape {0} overlay {4} defined in {1} {2} not found or errored, was supposed to be at {3}. Shape will be invisible.", compGearShape.Base, stack.Class, stack.Collectible.Code, shapePath, overlay.Base);
-                        continue;
-                    }
-
-                    overlayShape.SubclassForStepParenting(texturePrefixCode, damageEffect);
-
-                    attachableInterface.CollectTextures(stack, overlayShape, texturePrefixCode, texturesToCollect);
-
-                    entityShape.StepParentShape(overlayShape, overlay.Base.ToShortString(), shapePathForLogging, clientApi.Logger, (texcode, tloc) => addTexture(clientApi, texcode, tloc, collectedTextures, texturePrefixCode, targetAtlas));
+                    texturesToCollect[textureCode] = texture;
                 }
             }
-
-            foreach ((string code, CompositeTexture texture) in texturesToCollect)
-            {
-                CompositeTexture textureCopy = texture.Clone();
-                collectedTextures[code] = textureCopy;
-                targetAtlas.GetOrInsertTexture(textureCopy, out int textureSubid, out _);
-                textureCopy.Baked.TextureSubId = textureSubid;
-            }
         }
 
-        public override void OnLoaded(ICoreAPI api)
+        return texturesToCollect;
+    }
+
+    protected virtual Dictionary<string, CompositeTexture> InsertTextures(ITextureAtlasAPI targetAtlas, Dictionary<string, CompositeTexture> texturesToCollect, ICoreAPI api)
+    {
+        Dictionary<string, CompositeTexture> collectedTextures = [];
+
+        foreach ((string code, CompositeTexture texture) in texturesToCollect)
         {
-            this.api = api;
+            CompositeTexture textureCopy = texture.Clone();
+            collectedTextures[code] = textureCopy;
+            targetAtlas.GetOrInsertTexture(textureCopy, out int textureSubid, out _);
+            textureCopy.Baked.TextureSubId = textureSubid;
         }
 
+        return collectedTextures;
+    }
 
-        protected virtual void addTexture(ICoreClientAPI? capi, string textureCode, AssetLocation textureLocation, IDictionary<string, CompositeTexture> textures, string texturePrefixCode, ITextureAtlasAPI targetAtlas)
+    protected virtual Dictionary<string, CompositeTexture> InsertTextures(ITextureAtlasAPI targetAtlas, Dictionary<string, AssetLocation> texturesToCollect, ICoreAPI api)
+    {
+        Dictionary<string, CompositeTexture> collectedTextures = [];
+
+        foreach ((string code, AssetLocation texture) in texturesToCollect)
         {
-            if (capi == null) return;
-
-            CompositeTexture newTexture = new(textureLocation);
-            if (textures != null)
-            {
-                textures[texturePrefixCode + textureCode] = newTexture;
-            }
-            newTexture.Bake(capi.Assets);
+            CompositeTexture newTexture = new(texture);
+            collectedTextures[code] = newTexture;
+            newTexture.Bake(api.Assets);
             targetAtlas.GetOrInsertTexture(newTexture.Baked.TextureFilenames[0], out int textureSubid, out _);
             newTexture.Baked.TextureSubId = textureSubid;
         }
 
-        protected virtual string resolveCodes(string value, string layer, string slot)
+        return collectedTextures;
+    }
+
+    protected virtual string ResolveInventoryCodes(string value, string layer, string slot)
+    {
+        if (value.Contains("{slotcode}"))
         {
-            if (value.Contains("{slotcode}"))
-            {
-                value = value.Replace("{slotcode}", slot);
-            }
-
-            if (value.Contains("{layercode}"))
-            {
-                value = value.Replace("{layercode}", layer);
-            }
-
-            return value;
+            value = value.Replace("{slotcode}", slot);
         }
 
-        protected virtual string[] resolveCodes(string[] values, string layer, string slot) => values.Select(value => resolveCodes(value, layer, slot)).ToArray();
-
-        protected virtual void processDeleteElements(out string[] delteElements, out string[] keepElements, IAttachableToEntity attachableInterface, WearableBitEntry bit)
+        if (value.Contains("{layercode}"))
         {
-            ItemStack stack = bit.Stack;
-            string slotCode = bit.SlotCode;
-            string layerCode = bit.LayerCode;
-
-            delteElements = [];
-            keepElements = [];
-
-            string[]? disableElements = attachableInterface.GetDisableElements(stack);
-            if (disableElements != null)
-            {
-                disableElements = resolveCodes(disableElements, layerCode, slotCode);
-                delteElements = delteElements.Append(disableElements);
-            }
-
-            string[]? keepElementsFromInterface = attachableInterface.GetKeepElements(stack);
-            if (keepElementsFromInterface != null)
-            {
-                keepElementsFromInterface = resolveCodes(keepElementsFromInterface, layerCode, slotCode);
-                keepElements = keepElements.Append(keepElementsFromInterface);
-            }
-
-            string[]? disabledElementsForSlot = stack.ItemAttributes?["attachableToEntity"]?["disableElementsBySlotCode"]?.FirstByWildcardKey(slotCode)?.AsArray<string>()?.OfType<string>().ToArray();
-            string[]? keepElementsForSlot = stack.ItemAttributes?["attachableToEntity"]?["keepElementsBySlotCode"]?.FirstByWildcardKey(slotCode)?.AsArray<string>()?.OfType<string>().ToArray();
-            string[]? disabledElementsForLayer = stack.ItemAttributes?["attachableToEntity"]?["disableElementsByLayerCode"]?.FirstByWildcardKey(layerCode)?.AsArray<string>()?.OfType<string>().ToArray();
-            string[]? keepElementsForLayer = stack.ItemAttributes?["attachableToEntity"]?["keepElementsByLayerCode"]?.FirstByWildcardKey(layerCode)?.AsArray<string>()?.OfType<string>().ToArray();
-            string[]? disabledElementsForLayerAndSlot = stack.ItemAttributes?["attachableToEntity"]?["disableElementsByLayerAndSlot"]?.FirstByWildcardKey(layerCode)?.FirstByWildcardKey(slotCode)?.AsArray<string>()?.OfType<string>().ToArray();
-            string[]? keepElementsForLayerAndSlot = stack.ItemAttributes?["attachableToEntity"]?["keepElementsByLayerAndSlot"]?.FirstByWildcardKey(layerCode)?.FirstByWildcardKey(slotCode)?.AsArray<string>()?.OfType<string>().ToArray();
-
-            if (disabledElementsForSlot != null)
-            {
-                disabledElementsForSlot = resolveCodes(disabledElementsForSlot, layerCode, slotCode);
-                delteElements = delteElements.Append(disabledElementsForSlot);
-            }
-            if (keepElementsForSlot != null)
-            {
-                keepElementsForSlot = resolveCodes(keepElementsForSlot, layerCode, slotCode);
-                keepElements = keepElements.Append(keepElementsForSlot);
-            }
-
-            if (disabledElementsForLayer != null)
-            {
-                disabledElementsForLayer = resolveCodes(disabledElementsForLayer, layerCode, slotCode);
-                delteElements = delteElements.Append(disabledElementsForLayer);
-            }
-            if (keepElementsForLayer != null)
-            {
-                keepElementsForLayer = resolveCodes(keepElementsForLayer, layerCode, slotCode);
-                keepElements = keepElements.Append(keepElementsForLayer);
-            }
-
-            if (disabledElementsForLayerAndSlot != null)
-            {
-                disabledElementsForLayerAndSlot = resolveCodes(disabledElementsForLayerAndSlot, layerCode, slotCode);
-                delteElements = delteElements.Append(disabledElementsForLayerAndSlot);
-            }
-            if (keepElementsForLayerAndSlot != null)
-            {
-                keepElementsForLayerAndSlot = resolveCodes(keepElementsForLayerAndSlot, layerCode, slotCode);
-                keepElements = keepElements.Append(keepElementsForLayerAndSlot);
-            }
+            value = value.Replace("{layercode}", layer);
         }
+
+        return value;
+    }
+
+    protected virtual string[] ResolveInventoryCodes(string[] values, string layer, string slot) => values.Select(value => ResolveInventoryCodes(value, layer, slot)).ToArray();
+
+    protected virtual void onTextureWhileStepParenting(string code, AssetLocation path)
+    {
+        // do nothing
     }
 }

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Vintagestory.API.Common;
@@ -12,6 +13,24 @@ namespace Vintagestory.GameContent.Mechanics
     {
         static readonly BlockFacing[][] axleFacings = [getFacesOnAxis(EnumAxis.X), getFacesOnAxis(EnumAxis.Y), getFacesOnAxis(EnumAxis.Z)];
         static readonly BlockFacing[][] ringFacings = [getFacesOffAxis(EnumAxis.X), getFacesOffAxis(EnumAxis.Y), getFacesOffAxis(EnumAxis.Z)];
+
+        public const int RimTeeth = 44;
+        const int pinionTeeth = 24;
+        const float pinionRadius = 0.66667f;
+
+        public BEBehaviorMPSpurGear GetPinion(IWorldAccessor world, BlockPos pos, BlockFacing ringFace)
+        {
+            if (ringFace.Axis == GetGearAxis(this)) return null;
+
+            BlockPos ringPos = pos.AddCopy(ringFace);
+            if (world.BlockAccessor.GetBlockEntity(pos) is BELargeGear3m beg && beg.HasGearAt(world.Api, ringPos)) return null;
+
+            BEBehaviorMPSpurGear spur = world.BlockAccessor.GetBlockEntity(ringPos.Add(ringFace))?.GetBehavior<BEBehaviorMPSpurGear>();
+            if (spur == null || spur.ExternalSpurFaceCount != 1 || spur.Facing != GetStubFacing(this).Opposite) return null;
+            if (!spur.TryGetExternalSpur(spur.Facing, out int teeth, out float radius) || teeth != pinionTeeth || Math.Abs(radius - pinionRadius) > 0.001f) return null;
+
+            return HasCompatibleConnector(spur.Block as BlockMPBase) ? spur : null;
+        }
 
         // The axle ends, with the end that counts as inverted last, see BEBehaviorMPLargeGear3m.IsRimInverted().
         // That is south, east and down, so only the X pair comes out of ALLFACES the wrong way round.
@@ -93,6 +112,7 @@ namespace Vintagestory.GameContent.Mechanics
         {
             var axles = GetAxleFacings(this);
             if (face == axles[0] || face == axles[1]) return true;
+            if (forBlock is BlockSpurGear) return GetPinion(world, pos, face) != null;
             return (world.BlockAccessor.GetBlockEntity(pos) is BELargeGear3m beg) && beg.HasGearAt(world.Api, pos.AddCopy(face));
         }
 
@@ -187,6 +207,11 @@ namespace Vintagestory.GameContent.Mechanics
                     {
                         cageGear.tryConnect(world, byPlayer, connectionPos, gearFace);
                     }
+                }
+
+                foreach (BlockFacing ringFace in GetRingFacings(axis))
+                {
+                    ((BlockLargeGear3m)blockToPlace).GetPinion(world, blockSel.Position, ringFace)?.ConnectLargeGear();
                 }
             }
             return ok;

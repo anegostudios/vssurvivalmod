@@ -101,10 +101,38 @@ namespace Vintagestory.GameContent.Mechanics
 
         public bool HasSpurGear(BlockFacing face) => hostedGears.Has(face);
 
+        public override BlockFacing GetLoadGearFace(BlockFacing side, BlockFacing meshFace)
+        {
+            return !IsAxialFace(side) && hostedGears.Has(meshFace) ? meshFace : null;
+        }
+
+        public override float GetMaxTorque(BlockFacing gearFace) => gearFace == null ? base.GetMaxTorque(null) : hostedGears.GetMaxTorque(gearFace);
+
+        public override void BreakFromOverload(BlockFacing gearFace)
+        {
+            if (gearFace == null)
+            {
+                base.BreakFromOverload(gearFace);
+                return;
+            }
+
+            List<MechanicalNetwork> networks = GetConnectedNetworks();
+            Api.World.SpawnItemEntity(hostedGears.GetDrop(gearFace), Position.ToVec3d().Add(0.5, 0.5, 0.5));
+            hostedGears.Remove(gearFace);
+            updateShape(Api.World);
+            Blockentity.MarkDirty(true);
+            Api.World.BlockAccessor.MarkBlockDirty(Position);
+
+            RebuildNetworks(networks);
+            if (Network == null) RefreshPowerConnections();
+        }
+
         public bool IsAxialFace(BlockFacing face)
         {
             return face != null && (face == orients[0] || face == orients[1]);
         }
+
+        public override string GetShaftMaterial(BlockFacing face) => IsAxialFace(face) ? BlockMPBase.GetShaftMaterial(PlacedStack) : null;
 
         public bool TryAddSpurGear(BlockFacing face, ItemStack gearStack, ref string failureCode)
         {

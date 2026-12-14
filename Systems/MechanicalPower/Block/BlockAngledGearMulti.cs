@@ -455,22 +455,22 @@ namespace Vintagestory.GameContent.Mechanics
                 }
             }
 
-            int count = beh.GearCount;
-            if (count == 0)
+            if (removedAny) OnGearsRemoved(world, pos, beh, networks);
+            else if (beh.GearCount > 0) beh.CheckEngagedByClutch(world.BlockAccessor, true);
+        }
+
+        public static void OnGearsRemoved(IWorldAccessor world, BlockPos pos, BEBehaviorMPAngledGears beh, List<MechanicalNetwork> networks)
+        {
+            if (beh.GearCount == 0)
             {
-                if (removedAny)
-                {
-                    beh.RebuildNetworks(networks);
-                    world.BlockAccessor.BreakBlock(pos, null);
-                }
+                beh.RebuildNetworks(networks);
+                world.BlockAccessor.BreakBlock(pos, null);
                 return;
             }
-            if (removedAny)
-            {
-                beh.CheckEngagedByClutch(world.BlockAccessor, false);
-                beh.RebuildNetworks(networks);
-                if (beh.Network == null) RefreshPowerConnections(world, pos);
-            }
+
+            beh.CheckEngagedByClutch(world.BlockAccessor, false);
+            beh.RebuildNetworks(networks);
+            if (beh.Network == null) RefreshPowerConnections(world, pos);
             beh.CheckEngagedByClutch(world.BlockAccessor, true);
         }
     }

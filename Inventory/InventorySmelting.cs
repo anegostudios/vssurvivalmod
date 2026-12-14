@@ -17,7 +17,7 @@ namespace Vintagestory.GameContent
         ItemSlot[] slots;
         ItemSlot[] cookingSlots;
         public BlockPos pos;
-        int defaultStorageType = (int)(EnumItemStorageFlags.General | EnumItemStorageFlags.Agriculture | EnumItemStorageFlags.Alchemy | EnumItemStorageFlags.Jewellery | EnumItemStorageFlags.Metallurgy | EnumItemStorageFlags.Outfit);
+        EnumItemStorageFlags defaultStorageType = EnumItemStorageFlags.General | EnumItemStorageFlags.Agriculture | EnumItemStorageFlags.Alchemy | EnumItemStorageFlags.Jewellery | EnumItemStorageFlags.Metallurgy | EnumItemStorageFlags.Outfit | EnumItemStorageFlags.Herbalism;
 
         public ItemSlot[] CookingSlots { get { return HaveCookingContainer ? cookingSlots : Array.Empty<ItemSlot>(); } }
 
@@ -130,15 +130,11 @@ namespace Vintagestory.GameContent
 
         void updateStorageTypeFromContainer(ItemStack stack)
         {
-            int storageType = defaultStorageType;
-            if (stack?.ItemAttributes?["storageType"] != null)
-            {
-                storageType = stack.ItemAttributes["storageType"].AsInt(defaultStorageType);
-            }
+            EnumItemStorageFlags storageType = stack?.ItemAttributes?["storageType"].AsObject(defaultStorageType) ?? defaultStorageType;
 
             for (int i = 0; i < cookingSlots.Length; i++)
             {
-                cookingSlots[i].StorageType = (EnumItemStorageFlags)storageType;
+                cookingSlots[i].StorageType = storageType;
                 cookingSlots[i].MaxSlotStackSize = CookingContainerMaxSlotStackSize;
                 (cookingSlots[i] as ItemSlotWatertight).capacityLitres = CookingSlotCapacityLitres;
             }

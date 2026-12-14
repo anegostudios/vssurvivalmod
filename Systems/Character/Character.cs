@@ -403,7 +403,10 @@ namespace Vintagestory.GameContent
                         else
                         {
                             string strdress = stack.ItemAttributes["clothescategory"].AsString();
-                            Enum.TryParse(strdress, true, out dressType);
+                            if(!Enum.TryParse(strdress, true, out dressType))
+                            {
+                                dressType = EnumCharacterDressType.Unknown;
+                            }
                         }
 
                         if (dressType == EnumCharacterDressType.Unknown)

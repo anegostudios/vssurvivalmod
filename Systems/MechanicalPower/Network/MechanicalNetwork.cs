@@ -543,6 +543,8 @@ namespace Vintagestory.GameContent.Mechanics
         public BlockPos Position;
         [ProtoMember(2)]
         public float Load;
+        [ProtoMember(3)]
+        public int GearSlot;
     }
 
     [ProtoContract(ImplicitFields = ImplicitFields.AllPublic)]

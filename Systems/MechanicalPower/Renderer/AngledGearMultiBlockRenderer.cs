@@ -110,6 +110,7 @@ namespace Vintagestory.GameContent.Mechanics
                     (float)(device.Position.InternalY - cameraPos.Y),
                     (float)(device.Position.Z - cameraPos.Z)
                 );
+                addStrainShake(device);
 
                 bool jammed = gear.IsMultiGearJammed;
                 foreach (BlockFacing face in BlockFacing.ALLFACES)

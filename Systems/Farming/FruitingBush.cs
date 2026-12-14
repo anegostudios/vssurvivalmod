@@ -25,7 +25,8 @@ public enum EnumFruitingBushGrowthState
     Flowering = 2,
     Ripening = 3,
     Ripe = 4,
-    Dormant = 5
+    Dormant = 5,
+    Dead = 6
 }
 
 public class FruitingBushState

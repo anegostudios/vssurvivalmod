@@ -71,6 +71,7 @@ public class BlockBehaviorFruitingBush : BlockBehavior
     public float ResetGrowthBelowTemperature;
     public float ResetGrowthAboveTemperature;
     public float GoDormantBelowTemperature;
+    public float DieBelowTemperature;
     public float LeaveDormantAboveTemperature;
 
     public string[]? CreatureDietFoodTags;
@@ -103,6 +104,7 @@ public class BlockBehaviorFruitingBush : BlockBehavior
         ResetGrowthBelowTemperature = GrowthProperties["resetGrowthBelowTemperature"].AsFloat(-999);
         ResetGrowthAboveTemperature = GrowthProperties["resetGrowthAboveTemperature"].AsFloat(999);
         GoDormantBelowTemperature = GrowthProperties["goDormantBelowTemperature"].AsFloat(-999);
+        DieBelowTemperature = GrowthProperties["dieBelowTemperature"].AsFloat(-999);
         LeaveDormantAboveTemperature = GrowthProperties["leaveDormantAboveTemperature"].AsFloat(999);
         nutrientUseByHealthState = GrowthProperties["nutrientUseByHealthState"].AsObject(nutrientUseByHealthState);
         growthStageMonths =

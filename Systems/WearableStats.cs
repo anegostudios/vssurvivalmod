@@ -2,27 +2,36 @@ using System;
 using System.Collections.Generic;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Common.Entities;
 using Vintagestory.API.Config;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Server;
 using Vintagestory.API.Util;
 
-#nullable disable
 using static Vintagestory.API.Common.EntityAgent;
 
 namespace Vintagestory.GameContent
 {
     public class ModSystemWearableStats : ModSystem
     {
-        ICoreAPI api;
-        ICoreClientAPI capi;
+        public bool SendDetailedDamageLog { get; set; } = false;
 
-        Dictionary<int, EnumCharacterDressType[]> clothingDamageTargetsByAttackTacket = new Dictionary<int, EnumCharacterDressType[]>()
+        private ICoreAPI? api;
+        private ICoreClientAPI? capi;
+
+        private Dictionary<int, EnumCharacterDressType[]> clothingDamageTargetsByAttackTacket = new()
         {
             { 0, new EnumCharacterDressType[] { EnumCharacterDressType.Head, EnumCharacterDressType.Face, EnumCharacterDressType.Neck } },
             { 1, new EnumCharacterDressType[] { EnumCharacterDressType.UpperBody, EnumCharacterDressType.UpperBodyOver, EnumCharacterDressType.Shoulder, EnumCharacterDressType.Arm, EnumCharacterDressType.Hand } },
             { 2, new EnumCharacterDressType[] { EnumCharacterDressType.LowerBody, EnumCharacterDressType.Foot } }
         };
+
+        public HashSet<EnumDamageType> DamageTypesBlockedByArmor { get; set; } = [
+            EnumDamageType.BluntAttack,
+            EnumDamageType.PiercingAttack,
+            EnumDamageType.SlashingAttack,
+            EnumDamageType.Tearing
+        ];
 
         public override bool ShouldLoad(EnumAppSide forSide)
         {
@@ -32,6 +41,19 @@ namespace Vintagestory.GameContent
         public override void Start(ICoreAPI api)
         {
             this.api = api;
+
+            TextCommandResult handleCommand(TextCommandCallingArgs args)
+            {
+                SendDetailedDamageLog = !SendDetailedDamageLog;
+                return TextCommandResult.Success(SendDetailedDamageLog ? "detailed damage log ON" : "detailed damage log OFF");
+            }
+
+            api.ChatCommands.GetOrCreate("debug")
+                .BeginSubCommand("detaileddamagelog")
+                    .WithAlias("ddl")
+                    .WithDescription("Switch detailed damage log")
+                    .HandleWith(handleCommand)
+                .EndSubCommand();
         }
 
         public override void AssetsFinalize(ICoreAPI api)
@@ -52,6 +74,7 @@ namespace Vintagestory.GameContent
 
         private void Event_LevelFinalize()
         {
+            if (capi == null) return;
             capi.World.Player.Entity.OnFootStep += () => onFootStep(capi.World.Player.Entity);
             capi.World.Player.Entity.OnImpact += (motionY) => onFallToGround(capi.World.Player.Entity, motionY);
             var bh = capi.World.Player.Entity.GetBehavior<EntityBehaviorHealth>();
@@ -68,11 +91,20 @@ namespace Vintagestory.GameContent
 
         private void Event_PlayerJoin(IServerPlayer byPlayer)
         {
-            IInventory inv = byPlayer.InventoryManager.GetOwnInventory(GlobalConstants.characterInvClassName);
+            IInventory? inv = byPlayer.InventoryManager?.GetOwnInventory(GlobalConstants.characterInvClassName);
+            if (inv == null)
+            {
+                api?.Logger.Warning($"Failed to get '{GlobalConstants.characterInvClassName}' inventory from '{byPlayer.PlayerName}' player to setup stats updates");
+                return;
+            }
+
             inv.SlotModified += (slotid) => updateWearableStats(inv, byPlayer);
 
             var bh = byPlayer.Entity.GetBehavior<EntityBehaviorHealth>();
-            if (bh != null) bh.onDamaged += (dmg, dmgSource) => handleDamaged(byPlayer, dmg, dmgSource);
+            if (bh != null)
+            {
+                bh.onDamaged += (dmg, dmgSource) => handleDamaged(byPlayer, dmg, dmgSource);
+            }
 
             byPlayer.Entity.OnFootStep += () => onFootStep(byPlayer.Entity);
             byPlayer.Entity.OnImpact += (motionY) => onFallToGround(byPlayer.Entity, motionY);
@@ -92,9 +124,8 @@ namespace Vintagestory.GameContent
 
         private void onFootStep(EntityPlayer entity)
         {
-            //IInventory gearInv = entity.GearInventory;
             var inv = entity.GetBehavior<EntityBehaviorPlayerInventory>()?.Inventory;
-            if (inv == null) return;
+            if (inv == null || api == null) return;
 
             foreach (var slot in inv)
             {
@@ -111,26 +142,31 @@ namespace Vintagestory.GameContent
             }
         }
 
-        AssetLocation ripSound = new AssetLocation("sounds/effect/clothrip");
+        private AssetLocation ripSound = new("sounds/effect/clothrip");
 
         private float handleDamaged(IPlayer player, float damage, DamageSource dmgSource)
         {
             EnumDamageType type = dmgSource.Type;
+
+            // Does not protect against non-attack damages
+            if (!DamageTypesBlockedByArmor.Contains(type)) return damage;
+            if (dmgSource.Source == EnumDamageSource.Internal || dmgSource.Source == EnumDamageSource.Suicide) return damage;
 
             // Reduce damage if player holds a shield
             damage = applyShieldProtection(player, damage, dmgSource);
 
             if (damage <= 0) return 0;
             // The code below only the server needs to execute
-            if (api.Side == EnumAppSide.Client) return damage;
+            if (api == null || api.Side == EnumAppSide.Client) return damage;
 
-            // Does not protect against non-attack damages
+            ItemSlot? armorSlot;
+            IInventory? inv = player.InventoryManager.GetOwnInventory(GlobalConstants.characterInvClassName);
+            if (inv == null)
+            {
+                api?.Logger.Warning($"Failed to get '{GlobalConstants.characterInvClassName}' inventory from '{player.PlayerName}' when handeling received damage");
+                return damage;
+            }
 
-            if (type != EnumDamageType.BluntAttack && type != EnumDamageType.PiercingAttack && type != EnumDamageType.SlashingAttack) return damage;
-            if (dmgSource.Source == EnumDamageSource.Internal || dmgSource.Source == EnumDamageSource.Suicide) return damage;
-
-            ItemSlot armorSlot;
-            IInventory inv = player.InventoryManager.GetOwnInventory(GlobalConstants.characterInvClassName);
             double rnd = api.World.Rand.NextDouble();
 
             int attackTarget;
@@ -154,6 +190,12 @@ namespace Vintagestory.GameContent
                 attackTarget = 2;
             }
 
+            if (armorSlot == null)
+            {
+                api?.Logger.Warning($"Failed to get armor slot from '{GlobalConstants.characterInvClassName}' inventory for '{player.PlayerName}' when handeling received damage");
+                return damage;
+            }
+
             // Apply full damage if no armor is in this slot
             if (armorSlot.Empty
                 || !(armorSlot.Itemstack.Collectible.GetCollectibleInterface<IWearableStatsSupplier>() is IWearableStatsSupplier wearableStats && wearableStats.IsArmorType(armorSlot))
@@ -162,9 +204,8 @@ namespace Vintagestory.GameContent
                 EnumCharacterDressType[] dressTargets = clothingDamageTargetsByAttackTacket[attackTarget];
                 EnumCharacterDressType target = dressTargets[api.World.Rand.Next(dressTargets.Length)];
 
-                ItemSlot targetslot = inv[(int)target];
-                //ItemSlot targetslot = player.Entity.GearInventory[(int)target];
-                if (!targetslot.Empty)
+                ItemSlot? targetslot = inv[(int)target];
+                if (targetslot != null && !targetslot.Empty)
                 {
                     // Wolf: 10 hp damage = 10% condition loss
                     // Ram: 10 hp damage = 2.5% condition loss
@@ -187,18 +228,30 @@ namespace Vintagestory.GameContent
             }
 
 
-            ProtectionModifiers protMods;
+            IProtectionModifiers? protMods;
             string hitToken = "";
 
-            ICustomArmor combinedArmor = armorSlot.Itemstack.Collectible.GetCollectibleInterface<ICustomArmor>();
+            ICustomArmor? combinedArmor = armorSlot.Itemstack.Collectible.GetCollectibleInterface<ICustomArmor>();
             if (combinedArmor != null)
             {
                 protMods = combinedArmor.GetProtectionModifiers(armorSlot, out hitToken);
+
+                if (SendDetailedDamageLog)
+                {
+                    Entity? source = dmgSource.CauseEntity ?? dmgSource.SourceEntity;
+                    string sourceEntry = source == null ? "" : $"'{source.GetName()}' deal ";
+
+                    string damageLogEntry = $"{sourceEntry}{damage} ({dmgSource.DamageTier}t {dmgSource.Type}) at slot '{(EnumCharacterDressType)inv.GetSlotId(armorSlot)}' at bit '{hitToken}'";
+
+                    (player as IServerPlayer)?.SendMessage(GlobalConstants.DamageLogChatGroup, damageLogEntry, EnumChatType.Notification);
+                }
             }
             else
             {
-                protMods = armorSlot.Itemstack.Collectible.GetCollectibleInterface<IWearableStatsSupplier>().GetProtectionModifiers(armorSlot);
+                protMods = armorSlot.Itemstack.Collectible.GetCollectibleInterface<IWearableStatsSupplier>()?.GetProtectionModifiers(armorSlot);
             }
+
+            if (protMods == null) return damage;
 
             protMods.Apply(ref damage, out int durabilityLossInt, player.Entity, dmgSource);
 
@@ -223,16 +276,20 @@ namespace Vintagestory.GameContent
 
         private float applyShieldProtection(IPlayer player, float damage, DamageSource dmgSource)
         {
+            if (api == null) return damage;
+
+
+
             double horizontalAngleProtectionRange = 120 / 2 * GameMath.DEG2RAD;
             float unabsorbedDamage = damage;
 
-            ItemSlot[] shieldSlots = new ItemSlot[] { player.Entity.LeftHandItemSlot, player.Entity.RightHandItemSlot };
+            ItemSlot[] shieldSlots = [player.Entity.LeftHandItemSlot, player.Entity.RightHandItemSlot];
 
             for (int i = 0; i < shieldSlots.Length; i++)
             {
                 var shieldSlot = shieldSlots[i];
                 var attr = shieldSlot.Itemstack?.ItemAttributes?["shield"];
-                if (attr == null || !attr.Exists) continue;
+                if (attr == null || !attr.Exists || shieldSlot == null) continue;
 
                 bool projectile = dmgSource.SourceEntity?.Properties.Attributes?["isProjectile"].AsBool(false) ?? false;
                 string usetype = player.Entity.Controls.Sneak && player.Entity.Attributes.GetInt("aiming") != 1 ? "active" : "passive";
@@ -258,7 +315,7 @@ namespace Vintagestory.GameContent
                 double playerYaw = player.Entity.Pos.Yaw;
                 double playerPitch = GameMath.PI - player.Entity.Pos.Pitch;
 
-                if (projectile)
+                if (projectile && dmgSource.SourceEntity != null)
                 {
                     var dx = dmgSource.SourceEntity.Pos.Motion.X;
                     var dy = dmgSource.SourceEntity.Pos.Motion.Y;
@@ -289,16 +346,19 @@ namespace Vintagestory.GameContent
                     damage = Math.Max(0, damage - totaldmgabsorb);
 
                     string key = "blockSound" + ((unabsorbedDamage > 6) ? "Heavy" : "Light");
-                    var loc = shieldSlot.Itemstack.ItemAttributes["shield"][key].AsString("held/shieldblock-wood-light");
-                    var sloc = AssetLocation.Create(loc, shieldSlot.Itemstack.Collectible.Code.Domain).WithPathPrefixOnce("sounds/").WithPathAppendixOnce(".ogg");
+                    var loc = shieldSlot.Itemstack?.ItemAttributes["shield"][key].AsString("held/shieldblock-wood-light");
+                    var sloc = AssetLocation.Create(loc, shieldSlot.Itemstack?.Collectible?.Code.Domain).WithPathPrefixOnce("sounds/").WithPathAppendixOnce(".ogg");
                     api.World.PlaySoundAt(sloc, player, null);
 
-                    if (rndval < chance) (api as ICoreServerAPI).Network.BroadcastEntityPacket(player.Entity.EntityId, (int)EntityServerPacketId.PlayPlayerAnim, SerializerUtil.Serialize("shieldBlock" + ((i == 0) ? "L" : "R")));
+                    if (rndval < chance)
+                    {
+                        (api as ICoreServerAPI)?.Network.BroadcastEntityPacket(player.Entity.EntityId, (int)EntityServerPacketId.PlayPlayerAnim, SerializerUtil.Serialize("shieldBlock" + ((i == 0) ? "L" : "R")));
+                    }
 
 
                     if (api.Side == EnumAppSide.Server)
                     {
-                        shieldSlot.Itemstack.Collectible.DamageItem(api.World, dmgSource.SourceEntity, shieldSlot, 1);
+                        shieldSlot.Itemstack?.Collectible.DamageItem(api.World, dmgSource.SourceEntity ?? player.Entity, shieldSlot, 1);
                         shieldSlot.MarkDirty();
                     }
                 }

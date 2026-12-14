@@ -39,6 +39,7 @@ namespace Vintagestory.GameContent
         }
 
         protected AiTaskManager? taskManager;
+        public override bool CanSwivel => false;
 
         public double NoBaitBobberSeekChance { get; set; } = 0.02; // Very uninteresting without bait
         public double BaitBobberSeekChance { get; set; } = 0.5;

@@ -1,4 +1,5 @@
 using System;
+using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
@@ -48,9 +49,9 @@ namespace Vintagestory.GameContent.Mechanics
         {
             get
             {
-                if (Sound != null && network?.Speed > 0 && Api.World.ElapsedMilliseconds - lastMsAngle > 500 / network.Speed && Api.Side == EnumAppSide.Client)
+                if (Sound != null && network?.Speed > 0 && Api.World.ElapsedMilliseconds - lastMsAngle > 500 / network.Speed && Api is ICoreClientAPI capi)
                 {
-                    Api.World.PlaySoundAt(Sound, Position, 0, null, false, 18, GetSoundVolume());
+                    if (!capi.IsGamePaused) Api.World.PlaySoundAt(Sound, Position, 0, null, false, 18, GetSoundVolume());
                     lastMsAngle = Api.World.ElapsedMilliseconds;
                 }
 

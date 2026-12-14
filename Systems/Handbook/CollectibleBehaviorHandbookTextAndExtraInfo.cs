@@ -1050,20 +1050,28 @@ namespace Vintagestory.GameContent
                 }
                 case BlockAnvil anvil:
                 {
-                    List<ItemStack> testedMaterials = [];
-                    foreach (var recipe in capi.GetSmithingRecipes())
+                    Dictionary<AssetLocation, bool> testedMaterials = [];
+                    var recipes = capi.GetSmithingRecipes().Where(recipe => recipe.AnvilType == anvil.AnvilType).ToArray();
+                    foreach (var recipe in recipes)
                     {
-                        if (recipe.AnvilType != anvil.AnvilType) continue;
-                        if (recipe.Ingredient == null) continue;
-                        if (addToListUniquely(capi, testedMaterials, recipe.Ingredient.ResolvedItemStack))
+                        if (recipe.Ingredient?.Code == null) continue;
+                        if (!testedMaterials.TryGetValue(recipe.Ingredient.Code, out bool valid))
                         {
-                            if (!getIsAnvilWorkable(recipe.Ingredient.ResolvedItemStack, fuels)) continue;
+                            if (!getIsAnvilWorkable(recipe.Ingredient.ResolvedItemStack, fuels))
+                            {
+                                testedMaterials[recipe.Ingredient.Code] = false;
+                                continue;
+                            }
                             var workable = recipe.Ingredient.ResolvedItemStack?.Collectible.GetCollectibleInterface<IAnvilWorkable>();
-                            if (workable == null) continue;
-                            if (workable.GetRequiredAnvilTier(recipe.Ingredient.ResolvedItemStack) > anvil.MetalTier) continue;
+                            if (workable == null || workable.GetRequiredAnvilTier(recipe.Ingredient.ResolvedItemStack) > anvil.MetalTier)
+                            {
+                                testedMaterials[recipe.Ingredient.Code] = false;
+                                continue;
+                            }
+                            testedMaterials[recipe.Ingredient.Code] = valid = true;
                         }
 
-                        addToListUniquely(capi, outputs, recipe.Output.ResolvedItemStack);
+                        if (valid) addToListUniquely(capi, outputs, recipe.Output.ResolvedItemStack);
                     }
 
                     if (outputs.Count > 0)
@@ -1224,11 +1232,9 @@ namespace Vintagestory.GameContent
 
             if (stack.ItemAttributes?.IsTrue("isFlux") == true || stack?.Collectible?.GetTags(stack).Overlaps(fluxTag) == true)
             {
-                foreach (var val in capi.World.Blocks)
+                foreach (var block in capi.World.Blocks)
                 {
-                    partBlock = val as BlockAnvilPart;
-                    if (val == null) continue;
-                    var anvilBlock = partBlock.AnvilBlock;
+                    var anvilBlock = (block as BlockAnvilPart)?.AnvilBlock;
                     if (anvilBlock != null)
                     {
                         addToListUniquely(capi, foundRecipeOutputs, new ItemStack(anvilBlock));
@@ -1479,6 +1485,10 @@ namespace Vintagestory.GameContent
             }
 
             Block? anvilBottomPart = null;
+            if (stack.Collectible is BlockAnvil anvilBlock && anvilBottomPart == null)
+            {
+                anvilBottomPart = capi.World.Blocks.FirstOrDefault(block => (block as BlockAnvilPart)?.AnvilBlock?.BlockId == anvilBlock.BlockId);
+            }
 
             List<ItemStack> knappables = [];
             List<ItemStack> clayformables = [];
@@ -1503,11 +1513,6 @@ namespace Vintagestory.GameContent
 
             foreach (var val in allStacks)
             {
-                if (stack.Collectible is BlockAnvil anvilBlock)
-                {
-                    anvilBottomPart = capi.World.Blocks.FirstOrDefault(block => (block as BlockAnvilPart)?.AnvilBlock?.BlockId == anvilBlock.BlockId);
-                }
-
                 if (val.Collectible is BlockFruitPress) addToListUniquely(capi, allFruitpresses, val);
                 if (val.Collectible is BlockQuern) addToListUniquely(capi, allQuerns, val);
 
@@ -2505,7 +2510,7 @@ namespace Vintagestory.GameContent
                             ingstacks[j] = new ItemStack[recipes.Count];
                         }
 
-                        ingstacks[j][i] = recipes[i].Ingredients[j].ResolvedItemStack;
+                        ingstacks[j][i] = recipes[i].Ingredients[j].ResolvedItemStack?.Clone();
                     }
 
                     sealHours = recipes[i].SealHours;
