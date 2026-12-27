@@ -137,11 +137,13 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
         List<(ItemSlot slot, WearableBitSlotConfig config)> extraSlots = getExtraSlots(interactedSlots);
         interactedSlots.AddRange(extraSlots);
 
+        bool slotsLocked = isSlotLocked(interactedSlots.Select(entry => entry.config.Code).ToArray());
+        bool allSlotsForResultingItemAreEmpty = areAllSlotsForResultingItemEmpty(interactedSlots.Select(entry => entry.config.Code).ToArray());
         bool interactedSlotsEmpty = interactedSlots.Count == 0 || !interactedSlots.Any(entry => !entry.slot.Empty);
         getOuterOccupiedSlot(interactedSlots, out ItemSlot? outerOccupiedSlot, out WearableBitSlotConfig? outerOccupiedSlotConfig, this);
 
         // NONE
-        if (itemslot.Empty && interactedSlotsEmpty)
+        if (itemslot.Empty && interactedSlotsEmpty && !slotsLocked)
         {
             base.OnInteract(byEntity, itemslot, hitPosition, mode, ref handled);
             return;
@@ -149,8 +151,17 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
 
         handled = EnumHandling.PreventSubsequent;
 
+        // UNLOCK
+        bool correctModifier = checkModifiers("Unlock", byEntity, out bool requiresTool);
+        IArmorUnlockTool? unlockTool = itemslot.Itemstack?.Collectible.GetCollectibleInterface<IArmorUnlockTool>();
+        if (slotsLocked && correctModifier && unlockTool != null && outerOccupiedSlotConfig != null && unlockTool.CanUnlock(itemslot, interactedSlots.Select(entry => entry.slot), byEntity, this))
+        {
+            unlockSlots(byEntity, itemslot, hitPosition, mode, requiresTool, interactedSlots);
+            return;
+        }
+
         // COMBINE
-        bool correctModifier = checkModifiers("Combine", byEntity, out bool requiresTool);
+        correctModifier = checkModifiers("Combine", byEntity, out requiresTool);
         if (correctModifier && !requiresTool && haveBitsToCombine(interactedSlots, byEntity))
         {
             combine(byEntity, itemslot, hitPosition, mode, requiresTool, interactedSlots);
@@ -206,7 +217,7 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
 
         // UNCOMBINE
         correctModifier = checkModifiers("Uncombine", byEntity, out requiresTool);
-        if (correctModifier && itemslot.Itemstack?.Collectible.GetCollectibleInterface<ICombinedWearable>() != null)
+        if (allSlotsForResultingItemAreEmpty && correctModifier && itemslot.Itemstack?.Collectible.GetCollectibleInterface<ICombinedWearable>() != null)
         {
             AssetLocation combinedItemCode = itemslot.Itemstack.Collectible.Code;
             IEnumerable<string> clickedSlots = interactedSlots.Select(entry => entry.config.Code);
@@ -214,13 +225,20 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
             if (combinedItemTypesForSlots.TryGetValue(combinedItemCode, out string[]? allowedSlots) && clickedSlots.Intersect(allowedSlots).Any())
             {
                 uncombine(byEntity, itemslot, hitPosition, mode, requiresTool, interactedSlots);
+
+                if (ActionsRequiringTools.Contains("Unlock"))
+                {
+                    lockSlots(byEntity, itemslot, hitPosition, mode, requiresTool, interactedSlots);
+                }
+
                 return;
             }
         }
 
+
         // DETACH PIECE
         correctModifier = checkModifiers("Detach", byEntity, out requiresTool);
-        if (correctModifier && !requiresTool)
+        if (!slotsLocked && correctModifier && !requiresTool)
         {
             detach(byEntity, itemslot, hitPosition, mode, requiresTool, interactedSlots);
             return;
@@ -228,7 +246,7 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
         else
         {
             IArmorDisassemblyTool? disassemblyTool = itemslot.Itemstack?.Collectible.GetCollectibleInterface<IArmorDisassemblyTool>();
-            if (correctModifier && disassemblyTool != null && outerOccupiedSlot != null && outerOccupiedSlotConfig != null && disassemblyTool.CanDisassemble(itemslot, outerOccupiedSlot, byEntity, outerOccupiedSlotConfig, this))
+            if (!slotsLocked && correctModifier && disassemblyTool != null && outerOccupiedSlot != null && outerOccupiedSlotConfig != null && disassemblyTool.CanDisassemble(itemslot, outerOccupiedSlot, byEntity, outerOccupiedSlotConfig, this))
             {
                 detach(byEntity, itemslot, hitPosition, mode, requiresTool, interactedSlots);
                 return;
@@ -237,7 +255,7 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
 
         // ATTACH PIECE
         correctModifier = checkModifiers("Attach", byEntity, out requiresTool);
-        if (correctModifier && !itemslot.Empty)
+        if (!slotsLocked && correctModifier && !itemslot.Empty)
         {
             if (byEntity.ActiveHandItemSlot is ItemSlot activeSlot && activeSlot.Itemstack != null)
             {
@@ -245,10 +263,9 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
                 int selectionBoxIndex = getSelectionBoxIndex(byEntity);
                 int slotIndex = getSlotIndexFromSelectionBoxIndex(selectionBoxIndex);
                 int suitableLayerIndex = getSuitableLayer(activeSlot.Itemstack, slotIndex, this, cantAttachErrors);
-                if (cantAttachErrors.Count > 0)
+                if (cantAttachErrors.Count > 0 && suitableLayerIndex < 0)
                 {
                     StringBuilder infotext = new();
-                    infotext.AppendLine(Lang.Get("armorcraftingstand-error-cant-attach-bit-header"));
                     foreach (string error in cantAttachErrors.Distinct())
                     {
                         infotext.AppendLine(Lang.Get(error));
@@ -258,6 +275,15 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
             }
 
             attach(byEntity, itemslot, hitPosition, mode, requiresTool, interactedSlots);
+            return;
+        }
+
+        // COMBINE WHEN LOCKED
+        correctModifier = checkModifiers("Combine", byEntity, out requiresTool);
+        if (correctModifier && slotsLocked && haveBitsToCombine(interactedSlots, byEntity))
+        {
+            combine(byEntity, itemslot, hitPosition, mode, false, interactedSlots);
+            unlockSlots(byEntity, itemslot, hitPosition, mode, requiresTool, interactedSlots);
             return;
         }
 
@@ -393,7 +419,7 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
 
         printStats(slots, infotext, player);
 
-        if (Api is ICoreClientAPI capi && capi.Settings.Bool["extendedDebugInfo"] && cantAttachErrors.Count > 0)
+        if (Api is ICoreClientAPI capi && capi.Settings.Bool["extendedDebugInfo"] && cantAttachErrors.Count > 0 && suitableLayer == null)
         {
             infotext.AppendLineOnce();
             infotext.AppendLine();
@@ -447,9 +473,11 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
 
         ItemSlot? targetSlot = getSuitableSlot(itemslot, selectionBoxSlotIndex, out int slotIndex, this, extraOccupiedSlots: extraOccupiedSelectionBoxes);
 
+        bool locked = isSlotLocked(extraOccupiedSelectionBoxes.Select(index => WearableSlots[index].Code).ToArray());
+
         extraOccupiedSelectionBoxes = extraOccupiedSelectionBoxes.Select(getSelectionBoxIndexFromSlotIndex).ToList();
 
-        return targetSlot != null;
+        return targetSlot != null && !locked;
     }
 
 
@@ -714,9 +742,9 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
     {
         IArmorCombinationTool? combinationTool = toolSlot.Itemstack?.Collectible.GetCollectibleInterface<IArmorCombinationTool>();
 
-        if (combinationTool == null || inventory == null || WearableSlots == null) return;
+        if ((useTool && combinationTool == null) || inventory == null || WearableSlots == null) return;
 
-        combinationTool.OnBeforeCombined(toolSlot, inventory.Where(slot => !slot.Empty), byEntity, this);
+        combinationTool?.OnBeforeCombined(toolSlot, inventory.Where(slot => !slot.Empty), byEntity, this);
 
         int selectionBoxIndex = getSelectionBoxIndex(byEntity);
 
@@ -727,7 +755,7 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
         if (slotIndex < 0) return;
 
         WearableSlotConfig slotConfig = WearableSlots[slotIndex];
-        bool consumecombineditems = combinationTool.ShouldConsumeArmorbits(toolSlot, inventory, byEntity, this);
+        bool consumecombineditems = combinationTool?.ShouldConsumeArmorbits(toolSlot, inventory, byEntity, this) ?? true;
         ItemStack? combined = combineBits(consumecombineditems, slotConfig.Code, byEntity);
 
         if (combined == null) return;
@@ -764,6 +792,83 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
         if (repairTool == null) return;
 
         repairTool.Repair(toolSlot, interactedSlots.Select(entry => entry.slot), byEntity, this);
+    }
+
+    protected virtual void unlockSlots(EntityAgent byEntity, ItemSlot toolSlot, Vec3d hitPosition, EnumInteractMode mode, bool useTool, List<(ItemSlot slot, WearableBitSlotConfig config)> interactedSlots)
+    {
+        string[] codesToUnlock = interactedSlots
+            .Select(entry => entry.config.Code)
+            .SelectMany(getSlotsForResultingItem)
+            .Distinct()
+            .ToArray();
+
+        unlockSlotCodes(codesToUnlock);
+    }
+
+    protected virtual void lockSlots(EntityAgent byEntity, ItemSlot toolSlot, Vec3d hitPosition, EnumInteractMode mode, bool useTool, List<(ItemSlot slot, WearableBitSlotConfig config)> interactedSlots)
+    {
+        string[] codesToLock = interactedSlots
+            .Select(entry => entry.config.Code)
+            .SelectMany(getSlotsForResultingItem)
+            .Distinct()
+            .ToArray();
+
+        lockSlotCodes(codesToLock);
+    }
+
+    protected virtual bool isSlotLocked(params string[] slotCodes)
+    {
+        return getLockedSlotCodes().Intersect(slotCodes).Any();
+    }
+
+    protected virtual bool areAllSlotsForResultingItemEmpty(params string[] slotCodes)
+    {
+        return slotCodes.SelectMany(getSlotsForResultingItem).Distinct().All(areAllLayersInSlotEmpty);
+    }
+
+    protected virtual bool areAllLayersInSlotEmpty(string slotCode)
+    {
+        if (WearableSlots == null || inventory == null) return false;
+
+        for (int slotIndex = 0; slotIndex < WearableSlots.Length; slotIndex++)
+        {
+            if (WearableSlots[slotIndex].Code != slotCode) continue;
+
+            if (!inventory[slotIndex].Empty) return false;
+        }
+
+        return true;
+    }
+
+    protected virtual string[] getSlotsForResultingItem(string slotCode)
+    {
+        return combinedItemTypesForSlots.Values.FirstOrDefault(entry => entry.Contains(slotCode)) ?? [];
+    }
+
+    protected virtual string[] getLockedSlotCodes()
+    {
+        return entity.WatchedAttributes.GetStringArray("lockedSlots") ?? [];
+    }
+
+    protected virtual void lockSlotCodes(string[] slotCodes)
+    {
+        string[] lockedSlots = getLockedSlotCodes()
+            .Append(slotCodes)
+            .Distinct()
+            .ToArray();
+
+        entity.WatchedAttributes.SetStringArray("lockedSlots", lockedSlots);
+        entity.WatchedAttributes.MarkPathDirty("lockedSlots");
+    }
+
+    protected virtual void unlockSlotCodes(string[] slotCodes)
+    {
+        string[] lockedSlots = getLockedSlotCodes()
+            .Except(slotCodes)
+            .ToArray();
+
+        entity.WatchedAttributes.SetStringArray("lockedSlots", lockedSlots);
+        entity.WatchedAttributes.MarkPathDirty("lockedSlots");
     }
 
     protected virtual void onWearablesModified()
@@ -899,7 +1004,6 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
             if (cantAttachErrors.Count > 0)
             {
                 StringBuilder infotext = new();
-                //infotext.AppendLine(Lang.Get("armorcraftingstand-error-cant-attach-bit-header"));
                 foreach (string error in cantAttachErrors.Distinct())
                 {
                     infotext.AppendLine(Lang.Get(error));
@@ -1127,6 +1231,9 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
         List<(ItemSlot slot, WearableBitSlotConfig config)> slots = getInteractedSlots(player.Entity);
         List<(ItemSlot slot, WearableBitSlotConfig config)> extraSlots = getExtraSlots(slots);
 
+        bool slotsLocked = isSlotLocked(slots.Select(entry => entry.config.Code).ToArray());
+        bool allSlotsForResultingItemAreEmpty = areAllSlotsForResultingItemEmpty(slots.Select(entry => entry.config.Code).ToArray());
+
         ItemSlot? suitableSlot = null;
         ItemSlot? activeSlot = player.Entity.ActiveHandItemSlot;
         int selectionBoxIndex = getSelectionBoxIndex(player.Entity);
@@ -1143,8 +1250,46 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
         {
             ItemStack[]? tools = null;
 
+            if (slotsLocked)
+            {
+                switch (action)
+                {
+                    case "Detach":
+                    case "Attach":
+                    case "Uncombine":
+                        continue;
+                }
+            }
+            else if (action == "Unlock")
+            {
+                continue;
+            }
+
+            if (!allSlotsForResultingItemAreEmpty)
+            {
+                switch (action)
+                {
+                    case "Uncombine":
+                        continue;
+                }
+            }
+
             if (action == "Detach" && !slots.Any(entry => !entry.slot.Empty) && !extraSlots.Any(entry => !entry.slot.Empty))
             {
+                continue;
+            }
+
+            if (action == "Combine" && slotsLocked)
+            {
+                WorldInteraction combineNoToolInteraction = new()
+                {
+                    MouseButton = EnumMouseButton.Right,
+                    ActionLangCode = $"armorcraftingstand-action-withouttool-{action.ToLower()}",
+                    HotKeyCodes = modifiers.Select(modifier => modifier.ToString().ToLower()).ToArray(),
+                    Itemstacks = tools
+                };
+
+                interactions.Add(combineNoToolInteraction);
                 continue;
             }
 
@@ -1165,7 +1310,6 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
             {
                 continue;
             }
-
 
             if (action == "Attach" && (emptyPlayerHand || suitableSlot == null))
             {
@@ -1229,6 +1373,13 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
                     case "Detach":
                         tools = world.Items
                             .Where(item => item.GetCollectibleInterface<IArmorDisassemblyTool>() != null)
+                            .Where(item => creativeMode || !item.Tags.Overlaps(skipToolsInInteractionHelpInSurvival))
+                            .Select(item => createInteractionStack(item, world))
+                            .ToArray();
+                        break;
+                    case "Unlock":
+                        tools = world.Items
+                            .Where(item => item.GetCollectibleInterface<IArmorUnlockTool>() != null)
                             .Where(item => creativeMode || !item.Tags.Overlaps(skipToolsInInteractionHelpInSurvival))
                             .Select(item => createInteractionStack(item, world))
                             .ToArray();
@@ -1521,7 +1672,15 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
 
                 if (!allOccupied)
                 {
-                    errors?.Add(Lang.Get("armorcraftingstand-error-missing-bit-on-previous-layer", Lang.Get($"armor-layer-{inventoryLayers[layer]}")));
+                    if (previousLayerWildcard != null)
+                    {
+                        string previousLayerWildcardLang = getPreviousLayerWildcardMatches(previousLayerWildcard);
+                        errors?.Add(Lang.Get("armorcraftingstand-error-missing-specific-bit-on-previous-layer", Lang.Get($"armor-layer-{inventoryLayers[layer]}"), previousLayerWildcardLang));
+                    }
+                    else
+                    {
+                        errors?.Add(Lang.Get("armorcraftingstand-error-missing-bit-on-previous-layer", Lang.Get($"armor-layer-{inventoryLayers[layer]}")));
+                    }
 
                     continue;
                 }
@@ -1574,9 +1733,8 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
 
                 if (!allOccupied)
                 {
-                    //string previousLayerWildcardLang = Lang.Get($"armorcraftingstand-error-wildcard-{previousLayerWildcard}".Replace('*', '_').Replace(':', '_'));
                     string previousLayerWildcardLang = getPreviousLayerWildcardMatches(previousLayerWildcard);
-                    errors?.Add(Lang.Get("armorcraftingstand-error-missing-specific-bit-in-previous-layer", Lang.Get($"armor-layer-{inventoryLayers[layer]}"), previousLayerWildcardLang));
+                    errors?.Add(Lang.Get("armorcraftingstand-error-missing-specific-bit-on-previous-layer", Lang.Get($"armor-layer-{inventoryLayers[layer]}"), previousLayerWildcardLang));
 
                     continue;
                 }
@@ -1586,8 +1744,11 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
             targetSlot = container.Inventory[slotIndex];
 
             resultingLayer = slotIndex % stackDepth;
+        }
 
-            break;
+        if (resultingLayer < 0 && maximumLayer < stackDepth - 1)
+        {
+            errors?.Add(Lang.Get("armorcraftingstand-error-cant-attach-to-layer", Lang.Get($"armor-layer-{inventoryLayers[maximumLayer + 1]}")));
         }
 
         if (extraOccupiedSlotIndexes != null)

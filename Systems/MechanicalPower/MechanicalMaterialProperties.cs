@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 using Vintagestory.ServerMods;
 
@@ -192,6 +194,40 @@ namespace Vintagestory.GameContent.Mechanics
                 material.Add(group.Code, value);
             }
             return material;
+        }
+
+        public void AddAllTypesToCreativeInventory(ICoreAPI api)
+        {
+            if (materialVariants.CreativeInventoryStacks.Length == 0) return;
+
+            // We should implement allowedVariants and skipVariants properly eventually
+            Dictionary<string, string[]> statesByCode = [];
+            foreach (var group in materialVariants.VariantGroups)
+            {
+                statesByCode.Add(group.Code, materialStates[group.Code]);
+            }
+
+            var creativeInventoryStacks = materialVariants.CreativeInventoryStacks.Select(c =>  new CreativeTabAndStackList{ Stacks = c.Stacks.Select(s => s.Clone()).ToArray(), Tabs = c.Tabs}).ToArray();
+
+            foreach (var stacksAndTabs in creativeInventoryStacks)
+            {
+                JsonItemStack[] filledStacks = stacksAndTabs.Stacks;
+                foreach (string code in statesByCode.Keys)
+                {
+                    var newStacks = filledStacks.SelectMany(variant => statesByCode[code].Select(state =>
+                    {
+                        var newVariant = variant.Clone();
+                        newVariant.FillPlaceHolder(code, state);
+                        return newVariant;
+                    })).ToArray();
+
+                    if (newStacks.Length > 0) filledStacks = newStacks.Where(stack => stack.Resolve(api.World, "mechanical power creative stacks", collectible.Code, false)).ToArray();
+                }
+
+                stacksAndTabs.Stacks = filledStacks;
+            }
+
+            collectible.CreativeInventoryStacks = materialVariants.CreativeInventoryStacks = creativeInventoryStacks;
         }
     }
 }

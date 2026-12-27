@@ -13,8 +13,9 @@ namespace Vintagestory.GameContent
         ICoreClientAPI api;
         BlockPos pos;
         public ItemStack ContentStack;
-        int textureId;
         Matrixf ModelMat = new Matrixf();
+        Vec4f lightrgbs = new Vec4f();
+        Vec4f glowrgbs = new Vec4f();
 
         public ModelTransform Transform;
         ModelTransform defaultTransform;
@@ -92,12 +93,10 @@ namespace Vintagestory.GameContent
             if (newContentStack.Class == EnumItemClass.Item)
             {
                 api.Tesselator.TesselateItem(newContentStack.Item, out ingredientMesh);
-                textureId = api.ItemTextureAtlas.Positions[newContentStack.Item.FirstTexture.Baked.TextureSubId].atlasTextureId;
             }
             else
             {
                 api.Tesselator.TesselateBlock(newContentStack.Block, out ingredientMesh);
-                textureId = api.ItemTextureAtlas.Positions[newContentStack.Block.Textures.FirstOrDefault().Value.Baked.TextureSubId].atlasTextureId;
             }
 
             meshref = api.Render.UploadMultiTextureMesh(ingredientMesh);
@@ -136,19 +135,18 @@ namespace Vintagestory.GameContent
             prog.OverlayOpacity = 0;
 
             int temp = (int)ContentStack.Collectible.GetTemperature(api.World, ContentStack);
-            Vec4f lightrgbs = api.World.BlockAccessor.GetLightRGBs(pos.X, pos.Y, pos.Z);
-            float[] glowColor = ColorUtil.GetIncandescenceColorAsColor4f(temp);
-            lightrgbs[0] += glowColor[0];
-            lightrgbs[1] += glowColor[1];
-            lightrgbs[2] += glowColor[2];
+            api.World.BlockAccessor.GetLightRGBs(pos.X, pos.InternalY, pos.Z, ref lightrgbs);
+            ColorUtil.GetIncandescenceColorAsColor4f(temp, ref glowrgbs);
+            lightrgbs[0] += glowrgbs.R;
+            lightrgbs[1] += glowrgbs.G;
+            lightrgbs[2] += glowrgbs.B;
 
             prog.RgbaLightIn = lightrgbs;
-            
             prog.ExtraGlow = (int)GameMath.Clamp((temp - 500) / 4, 0, 255);
             
             prog.ModelMatrix = ModelMat
                 .Identity()
-                .Translate(pos.X - camPos.X + Transform.Translation.X, pos.Y - camPos.Y + Transform.Translation.Y, pos.Z - camPos.Z + Transform.Translation.Z)
+                .Translate(pos.X - camPos.X + Transform.Translation.X, pos.InternalY - camPos.Y + Transform.Translation.Y, pos.Z - camPos.Z + Transform.Translation.Z)
                 .Translate(Transform.Origin.X, 0.6f + Transform.Origin.Y, Transform.Origin.Z)
                 .RotateX(Transform.Rotation.X * GameMath.DEG2RAD)
                 .RotateY(Transform.Rotation.Y * GameMath.DEG2RAD)

@@ -1,4 +1,4 @@
-﻿using Vintagestory.API.Client;
+using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Util;
@@ -28,13 +28,30 @@ namespace Vintagestory.GameContent
         public float TemperatureLeft = 0;
         public float TemperatureRight = 0;
 
-        public AssetLocation TextureNameLeft = null;
-        public AssetLocation TextureNameRight = null;
+        int texIdLeft = -1;
+        public AssetLocation TextureNameLeft
+        {
+            set
+            {
+                texIdLeft = value == null ? -1 : api.Render.GetOrLoadTexture(value);
+            }
+        }
+
+        int texIdRight = -1;
+        public AssetLocation TextureNameRight
+        {
+            set
+            {
+                texIdRight = value == null ? -1 : api.Render.GetOrLoadTexture(value);
+            }
+        }
 
         public int QuantityMolds = 1;
         private readonly BlockEntityIngotMold entity;
 
         public ItemStack stack;
+        Vec4f lightrgbs = new Vec4f();
+        Vec4f glowcolor = new Vec4f();
 
         public IngotMoldRenderer(BlockEntityIngotMold beim, ICoreClientAPI api)
         {
@@ -54,7 +71,6 @@ namespace Vintagestory.GameContent
             modeldata.Rgba = new byte[4 * 4];
             modeldata.Rgba.Fill((byte)255);
             modeldata.Flags = new int[4 * 4];
-
             quadModelRef = api.Render.UploadMesh(modeldata);
         }
 
@@ -83,80 +99,70 @@ namespace Vintagestory.GameContent
                 prog.AverageColor = ColorUtil.ToRGBAVec4f(api.BlockTextureAtlas.GetAverageColor((stack.Item?.FirstTexture ?? stack.Block.FirstTextureInventory).Baked.TextureSubId));
                 prog.TempGlowMode = 1;
             }
-            
 
+            bool renderLeft = LevelLeft > 0 && texIdLeft > 0;
+            bool renderRight = LevelRight > 0 && QuantityMolds > 1 && texIdRight > 0;
 
-            if (LevelLeft > 0 && TextureNameLeft != null)
+            if (renderLeft || renderRight)
             {
-                Vec4f lightrgbs = api.World.BlockAccessor.GetLightRGBs(pos.X, pos.Y, pos.Z);
-                float[] glowColor = ColorUtil.GetIncandescenceColorAsColor4f((int)TemperatureLeft);
-                int extraGlow = (int)GameMath.Clamp((TemperatureLeft - 550) / 1.5f, 0, 255);
-
+                api.World.BlockAccessor.GetLightRGBs(pos.X, pos.InternalY, pos.Z, ref lightrgbs);
                 prog.RgbaLightIn = lightrgbs;
-                prog.RgbaGlowIn = new Vec4f(glowColor[0], glowColor[1], glowColor[2], extraGlow / 255f);
-
-                prog.ExtraGlow = extraGlow;
                 prog.NormalShaded = 0;
+                prog.ProjectionMatrix = rpi.CurrentProjectionMatrix;
+                prog.ViewMatrix = rpi.CameraMatrixOriginf;
+            }
 
-                int texid = api.Render.GetOrLoadTexture(TextureNameLeft);
-                rpi.BindTexture2d(texid);
+            if (renderLeft)
+            {
+                ColorUtil.GetIncandescenceColorAsColor4f((int)TemperatureLeft, ref glowcolor);
+                int extraGlow = (int)GameMath.Clamp((TemperatureLeft - 550) / 1.5f, 0, 255);
+                glowcolor.W = extraGlow / 255f;
+
+                
+                prog.RgbaGlowIn = glowcolor;
+                prog.ExtraGlow = extraGlow;
+                rpi.BindTexture2d(texIdLeft);
 
                 float xzOffset = QuantityMolds > 1 ? 4.5f : 8.5f;
 
                 ModelMat
                     .Identity()
-                    .Translate(pos.X - camPos.X, pos.Y - camPos.Y, pos.Z - camPos.Z)
-
+                    .Translate(pos.X - camPos.X, pos.InternalY - camPos.Y, pos.Z - camPos.Z)
                     .Translate(0.5f,0f,0.5f)
                     .RotateY(entity.MeshAngle)
                     .Translate(-0.5f,0f,-0.5f)
-
                     .Translate(xzOffset / 16f, 1 / 16f + LevelLeft / 850f, 8.5f / 16)
-
                     .RotateX(90 * GameMath.DEG2RAD)
-
                     .Scale(0.5f * 3 / 16f, 0.5f * 7 / 16f, 0.5f)
                 ;
-                prog.ModelMatrix = ModelMat.Values;
-                prog.ProjectionMatrix = rpi.CurrentProjectionMatrix;
-                prog.ViewMatrix = rpi.CameraMatrixOriginf;
 
+                prog.ModelMatrix = ModelMat.Values;                
                 rpi.RenderMesh(quadModelRef);
             }
 
-            if (LevelRight > 0 && QuantityMolds > 1 && TextureNameRight != null)
+            if (renderRight)
             {
-                Vec4f lightrgbs = api.World.BlockAccessor.GetLightRGBs(pos.X, pos.Y, pos.Z);
-                float[] glowColor = ColorUtil.GetIncandescenceColorAsColor4f((int)TemperatureRight);
+                ColorUtil.GetIncandescenceColorAsColor4f((int)TemperatureRight, ref glowcolor);
                 int extraGlow = (int)GameMath.Clamp((TemperatureRight - 550) / 1.5f, 0, 255);
+                glowcolor.W = extraGlow / 255f;
 
-                prog.RgbaLightIn = lightrgbs;
-                prog.RgbaGlowIn = new Vec4f(glowColor[0], glowColor[1], glowColor[2], extraGlow / 255f);
-
+                prog.RgbaGlowIn = glowcolor;
                 prog.ExtraGlow = extraGlow;
-                prog.NormalShaded = 0;
-
-                int texid = api.Render.GetOrLoadTexture(TextureNameRight);
-                rpi.BindTexture2d(texid);
+                rpi.BindTexture2d(texIdRight);
 
                 ModelMat
                     .Identity()
-                    .Translate(pos.X - camPos.X, pos.Y - camPos.Y, pos.Z - camPos.Z)
+                    .Translate(pos.X - camPos.X, pos.InternalY - camPos.Y, pos.Z - camPos.Z)
                     .Translate(0.5f,0f,0.5f)
                     .RotateY(entity.MeshAngle)
                     .Translate(-0.5f,0f,-0.5f)
                     .Translate(11.5f / 16f, 1 / 16f + LevelRight / 850f, 8.5f / 16)
                     .RotateX(90 * GameMath.DEG2RAD)
-
                     .Scale(0.5f * 3 / 16f, 0.5f * 7 / 16f, 0.5f)
-                    ;
+                ;
+
                 prog.ModelMatrix = ModelMat.Values;
-                prog.ProjectionMatrix = rpi.CurrentProjectionMatrix;
-                prog.ViewMatrix = rpi.CameraMatrixOriginf;
-
-
                 rpi.RenderMesh(quadModelRef);
-
             }
 
 

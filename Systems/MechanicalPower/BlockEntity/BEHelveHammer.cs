@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Text;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Config;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 
@@ -10,14 +12,13 @@ using Vintagestory.API.MathTools;
 namespace Vintagestory.GameContent.Mechanics
 {
     // Concept:
-    // - Check every 1 second if the hammer is obstructed, if so, stop moving
-    // - Hammer itself is rendered using 1 draw call
-    // - Check every 0.25 seconds if its receiving power from the toggle, if not, stop animating the hammer
-    // - Helve hammer helps with iron bloom refining and plate making
-    public class BEHelveHammer : BlockEntity, ITexPositionSource
+    // ✔ One fitted hammer per anvil.
+    // ✔ Gravity return, cam contact and moving collision geometry.
+    public class BEHelveHammer : BlockEntity, ITexPositionSource, IRenderer
     {
-        int count = 40;
-        bool obstructed;
+        const int anvilDistance = 3;
+
+        const int maxLinkageSteps = 256;
 
         BEBehaviorMPToggle mptoggle;
         ITexPositionSource blockTexSource;
@@ -33,98 +34,56 @@ namespace Vintagestory.GameContent.Mechanics
             }
             set
             {
+                if (hammerStack?.Collectible != value?.Collectible) motion = default;
                 hammerStack = value;
+                refreshHammer();
                 MarkDirty(false);
-                setRenderer();
             }
         }
 
-        double ellapsedInameSecGrow;
-
-        float rnd;
         public BlockFacing facing;
         private BlockPos togglePos;
         private BlockPos anvilPos;
         BlockEntityAnvil targetAnvil;
 
-        double angleBefore;
-        bool falling;
-        bool didHit;
-        float vibrate;
+        HelveHammerKinematics kinematics;
+        MechanicalCollisionGeometry hammerGeometry;
+        bool geometryInitialized;
+        HelveHammerMotion motion;
+        CollectibleObject camPart;
+        bool camReversed;
+        readonly MechanicalPartCollider collider = new();
+        Cuboidd[] envelope;
+        float syncElapsed;
+        long motionVersion;
+        double lastSyncedAngle;
+        double lastSyncedVelocity;
+        double strikeHeight = -1;
+        double strikeAngle;
+        readonly BlockPos[] ignoredTerrain = new BlockPos[3];
+        readonly long[] ignoredColliders = new long[4];
 
         ICoreClientAPI capi;
 
-        public float Angle
+        public float Angle => (float)motion.Angle;
+        public long ColliderId => collider.Id;
+        public long EnvelopeId => collider.EnvelopeId;
+        public bool IsDrivenBy(BEBehaviorMPToggle toggle) => togglePos != null && toggle.Position.Equals(togglePos);
+
+        public ColliderTransform HammerTransform => kinematics?.GetHammerTransform(motion.Angle, Pos) ?? getStationaryTransform(true);
+
+        public Cuboidf[] GetHammerSelectionBoxes(Cuboidf[] baseBoxes)
         {
-            get
-            {
-                if (mptoggle == null) return 0;
-                if (obstructed) return (float)angleBefore;
+            if (kinematics != null) return kinematics.GetSelectionBoxes(motion.Angle, baseBoxes);
+            return hammerGeometry?.GetSelectionBoxes(getStationaryTransform(false), baseBoxes) ?? baseBoxes;
+        }
 
-                double totalIngameSeconds = Api.World.Calendar.TotalHours * 60 * 2;
-
-                double adjust;
-                switch (facing.Index)
-                {
-                    case 3:
-                        adjust = mptoggle.IsRotationReversed() ? 1.9 : 0.6;
-                        break;
-                    case 1:
-                        adjust = mptoggle.IsRotationReversed() ? -0.65 : -1.55;
-                        break;
-                    case 0:
-                        adjust = mptoggle.IsRotationReversed() ? -0.4 : 1.2;
-                        break;
-                    default:
-                        adjust = mptoggle.IsRotationReversed() ? 1.8 : 1.2;
-                        break;
-                }
-                double x = GameMath.Mod(mptoggle.AngleRad * 2.0 + adjust - rnd, Math.PI * 20);
-                double angle = Math.Abs(Math.Sin(x) / 4.5);
-                float outAngle = (float)angle;
-
-                if (angleBefore != angle) falling = angleBefore > angle;
-                if (falling)
-                {
-                    outAngle -= (float)(totalIngameSeconds - ellapsedInameSecGrow) * 1.5f;
-                }
-                else
-                {
-                    ellapsedInameSecGrow = totalIngameSeconds;
-                }
-
-                outAngle = Math.Max(0f, outAngle);
-
-                vibrate *= 0.5f;
-
-                if (outAngle <= 0.01f && !didHit)
-                {
-                    didHit = true;
-                    vibrate = 0.02f;
-
-                    if (Api.Side == EnumAppSide.Client && targetAnvil != null)
-                    {
-                        Api.World.PlaySoundAt(new AssetLocation("sounds/effect/anvilhit"), Pos.X + facing.Normali.X * 3 + 0.5f, Pos.Y + 0.5f, Pos.Z + facing.Normali.Z * 3 + 0.5f, null, 0.3f + (float)Api.World.Rand.NextDouble() * 0.2f, 12, 1);
-                        targetAnvil.OnHelveHammerHit();
-                    }
-                }
-
-                if (outAngle > 0.2)
-                {
-                    didHit = false;
-                }
-
-                angleBefore = angle;
-
-                float finalAngle = outAngle + (float)Math.Sin(totalIngameSeconds) * vibrate;
-
-                if (targetAnvil?.WorkItemStack != null)
-                {
-                    finalAngle = Math.Max(1.5f / 32f, finalAngle);
-                }
-
-                return finalAngle;
-            }
+        ColliderTransform getStationaryTransform(bool worldPosition)
+        {
+            double angle = Block.Shape.rotateY * GameMath.DEG2RAD_DOUBLE / 2;
+            ColliderTransform rotation = new(0, 0, 0, 0, Math.Sin(angle), 0, Math.Cos(angle));
+            rotation.TransformPoint(0.5, 0, 0.5, out double x, out _, out double z);
+            return new ColliderTransform(0.5 - x + (worldPosition ? Pos.X : 0), worldPosition ? Pos.Y : 0, 0.5 - z + (worldPosition ? Pos.Z : 0), rotation.QuaternionX, rotation.QuaternionY, rotation.QuaternionZ, rotation.QuaternionW);
         }
 
         public Size2i AtlasSize => capi.BlockTextureAtlas.Size;
@@ -154,20 +113,52 @@ namespace Vintagestory.GameContent.Mechanics
             base.Initialize(api);
             facing = BlockFacing.FromCode(Block.Variant["side"]);
             if (facing == null) { Api.World.BlockAccessor.SetBlock(0, Pos); return; }
-            Vec3i dir = facing.Normali;
-            anvilPos = Pos.AddCopy(dir.X * 3, 0, dir.Z * 3);
-            togglePos = Pos.AddCopy(dir);
+            anvilPos = Pos.AddCopy(facing, anvilDistance);
+            togglePos = Pos.AddCopy(facing);
 
-            RegisterGameTickListener(onEvery25ms, 25);
+            if (api.Side == EnumAppSide.Server) RegisterGameTickListener(onEvery25ms, 25);
 
             capi = api as ICoreClientAPI;
 
             if (capi != null)
             {
                 blockTexSource = capi.Tesselator.GetTextureSource(Block);
+                capi.Event.RegisterRenderer(this, EnumRenderStage.Before, "helvehammerphysics");
             }
 
             setRenderer();
+            refreshEnvironment();
+            updateKinematics();
+        }
+
+        public bool CanUseAnvil(out string failureCode)
+        {
+            failureCode = null;
+            IBlockAccessor accessor = Api.World.BlockAccessor;
+            BlockPos pos = new(anvilPos.dimension);
+            foreach (BlockFacing face in BlockFacing.HORIZONTALS)
+            {
+                pos.Set(anvilPos).Add(face, -anvilDistance);
+                if (pos.Equals(Pos) || !accessor.IsValidPos(pos)) continue;
+                if (accessor.GetChunkAtBlockPos(pos) == null) return false;
+
+                Block block = accessor.GetBlock(pos);
+                if (block is not BlockHelveHammer || block.Variant["side"] != face.Code) continue;
+
+                BEHelveHammer hammer = accessor.GetBlockEntity(pos) as BEHelveHammer;
+                if (hammer?.HammerStack != null)
+                {
+                    failureCode = "helvehammer-anviloccupied";
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        public override void GetBlockInfo(IPlayer forPlayer, StringBuilder sb)
+        {
+            base.GetBlockInfo(forPlayer, sb);
+            if (HammerStack != null && !CanUseAnvil(out string failureCode) && failureCode != null) sb.AppendLine(Lang.Get("ingameerror-" + failureCode));
         }
 
 
@@ -182,7 +173,6 @@ namespace Vintagestory.GameContent.Mechanics
                 MarkDirty(true);
             }
 
-            rnd = (float)Api.World.Rand.NextDouble() / 10;
         }
 
         public void updateAngle()
@@ -232,98 +222,229 @@ namespace Vintagestory.GameContent.Mechanics
             Shape shape = capi.TesselatorManager.GetCachedShape(HammerStack.Item.Shape.Base);
             var materialBehavior = HammerStack.Collectible.GetCollectibleBehavior<CollectibleBehaviorMechanicalMaterial>(true);
             ITexPositionSource textureSource = materialBehavior?.GetMaterialTextureSource(shape, HammerStack, capi.BlockTextureAtlas) ?? this;
-            mesher.TesselateShape("helvehammerhead", shape, out MeshData mesh, textureSource, new Vec3f(0, block.Shape.rotateY, 0));
+            mesher.TesselateShape("helvehammerhead", shape, out MeshData mesh, textureSource);
 
             return mesh;
         }
 
-        float accumHits;
-
         private void onEvery25ms(float dt)
         {
-            if (count >= 40)
+            if (HammerStack == null) return;
+            refreshEnvironment();
+            updateKinematics();
+            MechanicalNetwork network = mptoggle?.Network;
+            if (network == null || !network.Valid || !network.fullyLoaded) advanceMotion(dt);
+            syncElapsed += dt;
+            if (syncElapsed >= 0.1f)
             {
-                count = 0;
-                CheckValidToggleAndNotObstructed();
-            }
-
-            if (Api.World.Side == EnumAppSide.Server && targetAnvil != null && mptoggle?.Network != null && HammerStack != null && !obstructed)
-            {
-                float weirdOffset = 0.62f;
-
-                float speed = Math.Abs(mptoggle.CurrentSpeed);
-                accumHits += speed * weirdOffset * dt * 8f;
-
-                if (accumHits > GameMath.PIHALF)
+                syncElapsed = 0;
+                if (lastSyncedAngle != motion.Angle || lastSyncedVelocity != motion.AngularVelocity)
                 {
-                    targetAnvil.OnHelveHammerHit();
-                    accumHits -= GameMath.PIHALF;
+                    lastSyncedAngle = motion.Angle;
+                    lastSyncedVelocity = motion.AngularVelocity;
+                    motionVersion++;
+                    MarkDirty();
                 }
             }
-
-            count++;
         }
 
-        private void CheckValidToggleAndNotObstructed()
+        public double RenderOrder => 0.001;
+        public int RenderRange => 9999;
+
+        public void OnRenderFrame(float dt, EnumRenderStage stage)
+        {
+            if (capi.IsGamePaused || HammerStack == null) return;
+            refreshEnvironment();
+            updateKinematics();
+            if (mptoggle?.Network == null) advanceMotion(dt);
+            updateCollider(dt);
+        }
+
+        public bool CanMoveHammer(BEBehaviorMPToggle toggle)
+        {
+            if (HammerStack == null || !IsDrivenBy(toggle)) return true;
+            refreshEnvironment();
+            updateKinematics();
+            return kinematics == null || isClear(envelope);
+        }
+
+        public void AdvanceHammer(BEBehaviorMPToggle toggle, double fromAngle, double toAngle, float dt)
+        {
+            if (HammerStack == null || !IsDrivenBy(toggle)) return;
+            // Moving intervals already validated the assembly during the network preview.
+            if (fromAngle == toAngle || toggle != mptoggle)
+            {
+                refreshEnvironment();
+                updateKinematics();
+                if (!isClear(envelope)) return;
+            }
+            if (kinematics == null) return;
+            onHits(advanceNetworkMotion(toggle, fromAngle, toAngle, dt));
+            if (Api.Side == EnumAppSide.Server) updateCollider(dt);
+        }
+
+        public float GetHammerResistance(BEBehaviorMPToggle toggle, float speed, out float inertia)
+        {
+            inertia = 0;
+            if (HammerStack == null || !IsDrivenBy(toggle)) return 0;
+            if (mptoggle != toggle) refreshEnvironment();
+            updateKinematics();
+            if (kinematics == null) return 0;
+
+            // Average over the travel since the last torques sample which includes gaps betweel lobes
+            if (motion.Travel > 0)
+            {
+                float resistance = (float)(motion.LiftWork / motion.Travel);
+                inertia = (float)(motion.InertiaIntegral / motion.Travel);
+                motion.Travel = motion.LiftWork = motion.InertiaIntegral = 0;
+                return resistance;
+            }
+
+            double phase = toggle.AngleRad;
+            double direction = toggle.IsRotationReversed() ? -speed : speed;
+            inertia = (float)kinematics.GetEffectiveInertia(motion, phase, direction);
+            return (float)Math.Abs(kinematics.GetLiftingTorque(motion, phase, direction) * kinematics.LoadScale);
+        }
+
+        void refreshEnvironment()
         {
             targetAnvil = Api.World.BlockAccessor.GetBlockEntity(anvilPos) as BlockEntityAnvil;
+            BEBehaviorMPToggle toggle = Api.World.BlockAccessor.GetBlockEntity(togglePos)?.GetBehavior<BEBehaviorMPToggle>();
+            bool validToggle = toggle?.ValidHammerBase(Pos) == true;
+            ignoredTerrain[0] = Pos;
+            ignoredTerrain[1] = validToggle ? togglePos : Pos;
+            ignoredTerrain[2] = targetAnvil != null ? anvilPos : Pos;
+            mptoggle = validToggle && toggle.HasToggle ? toggle : null;
+        }
 
-            obstructed = false;
-            if (renderer != null) renderer.Obstructed = false;
+        void refreshHammer()
+        {
+            kinematics = null;
+            hammerGeometry = null;
+            geometryInitialized = false;
+            collider.Unregister(Api);
+            setRenderer();
+            if (Api == null || facing == null) return;
+            updateKinematics();
+        }
 
-            mptoggle = Api.World.BlockAccessor.GetBlockEntity(togglePos)?.GetBehavior<BEBehaviorMPToggle>();
-            if (mptoggle?.ValidHammerBase(Pos) == false)
+        void updateKinematics()
+        {
+            if (HammerStack == null) return;
+            CollectibleObject part = mptoggle?.ToggleStack?.Collectible;
+            bool reversed = mptoggle?.IsRotationReversed() == true;
+            if (geometryInitialized && camPart == part && camReversed == reversed) return;
+            collider.Unregister(Api);
+            motion.Travel = motion.LiftWork = motion.InertiaIntegral = 0;
+            camPart = part;
+            camReversed = reversed;
+            hammerGeometry = MechanicalCollisionGeometry.Get(Api, HammerStack);
+            kinematics = ((BlockHelveHammer)Block).GetKinematics(HammerStack, hammerGeometry, mptoggle);
+            strikeHeight = -1;
+            geometryInitialized = true;
+            envelope = createEnvelope(kinematics, hammerGeometry);
+            collider.RegisterEnvelope(Api, Pos, envelope);
+            updateCollider(0);
+        }
+
+        double getStrikeAngle()
+        {
+            if (targetAnvil == null)
             {
-                mptoggle = null;
-                obstructed = true;
-                if (renderer != null) renderer.Obstructed = true;
-                return;
+                strikeHeight = -1;
+                strikeAngle = 0;
+                return strikeAngle;
+            }
+            double height = 0;
+            IBlockAccessor accessor = Api.World.BlockAccessor;
+            foreach (Cuboidf box in targetAnvil.Block.GetCollisionBoxes(accessor, anvilPos) ?? []) height = Math.Max(height, box.Y2);
+            if (height != strikeHeight)
+            {
+                strikeHeight = height;
+                strikeAngle = kinematics.GetStrikeAngle(height);
+            }
+            return strikeAngle;
+        }
+
+        void advanceMotion(float dt)
+        {
+            if (kinematics == null || HammerStack == null) return;
+            if (isClear(envelope))
+            {
+                double phase = mptoggle?.AngleRad ?? 0;
+                onHits(kinematics.Advance(ref motion, phase, phase, dt, getStrikeAngle()));
+            }
+            if (Api.Side == EnumAppSide.Server) updateCollider(dt);
+        }
+
+        int advanceNetworkMotion(BEBehaviorMPToggle toggle, double fromAngle, double toAngle, float dt)
+        {
+            double phase = toggle.GetShaftAngle(fromAngle);
+            double strike = getStrikeAngle();
+            bool measureLoad = Api.Side == EnumAppSide.Server;
+            if (toggle.AngleTransform == null)
+            {
+                return kinematics.Advance(ref motion, phase, toggle.GetShaftAngle(toAngle), dt, strike, measureLoad);
             }
 
-            BlockPos npos = Pos.AddCopy(0, 1, 0);
-            for (int i = 0; i < 3; i++)
+            double travel = Math.Abs((toAngle - fromAngle) * toggle.GearedRatio);
+            int steps = (int)Math.Clamp(Math.Ceiling(travel / HelveHammerKinematics.PhaseStep), 1, maxLinkageSteps);
+            int hits = 0;
+            for (int step = 0; step < steps; step++)
             {
-                Block block = Api.World.BlockAccessor.GetBlock(npos);
-                Cuboidf[] collboxes = block.GetCollisionBoxes(Api.World.BlockAccessor, npos);
-
-                bool obst = collboxes != null && collboxes.Length > 0;
-
-                if (obst && i <= 1)
-                {
-                    obst = false;
-                    for (int j = 0; j < collboxes.Length; j++)
-                    {
-                        if (i == 1)
-                        {
-                            obst |= collboxes[j].Y1 < 0.375f;
-                        }
-                        else
-                        {
-                            var hereObs = collboxes[j].Y1 < 0.2f;
-
-                            switch (facing.Index)
-                            {
-                                case 0: hereObs = hereObs && collboxes[j].Z1 < 0.5; break;
-                                case 1: hereObs = hereObs && collboxes[j].X2 > 0.5; break;
-                                case 2: hereObs = hereObs && collboxes[j].Z2 > 0.5; break;
-                                case 3: hereObs = hereObs && collboxes[j].X1 < 0.5; break;
-
-                            }
-
-                            obst |= hereObs;
-                        }
-                    }
-                }
-
-                if (obst)
-                {
-                    obstructed = true;
-                    if (renderer != null) renderer.Obstructed = true;
-                    break;
-                }
-
-                npos.Add(facing.Normali);
+                double next = toggle.GetShaftAngle(fromAngle + (toAngle - fromAngle) * (step + 1) / steps);
+                hits += kinematics.Advance(ref motion, phase, next, (double)dt / steps, strike, measureLoad);
+                phase = next;
             }
+            return hits;
+        }
+
+        void onHits(int hits)
+        {
+            if (Api.Side != EnumAppSide.Server || hits == 0 || targetAnvil == null || !CanUseAnvil(out _)) return;
+            for (int i = 0; i < hits; i++)
+            {
+                targetAnvil.OnHelveHammerHit();
+                Api.World.PlaySoundAt(new AssetLocation("sounds/effect/anvilhit"), anvilPos.X + 0.5, anvilPos.InternalY + 0.5, anvilPos.Z + 0.5, null, 0.3f + (float)Api.World.Rand.NextDouble() * 0.2f, 12, 1);
+            }
+        }
+
+        Cuboidd[] createEnvelope(HelveHammerKinematics model, MechanicalCollisionGeometry geometry)
+        {
+            if (model != null) return model.CreateOperatingEnvelope(motion.Angle);
+            return geometry?.GetRotationEnvelope(_ => getStationaryTransform(false), 0, 0, new Vec3d(0.5, 0, 0.5)) ?? [];
+        }
+
+        public bool CanFitHammer(ItemStack stack)
+        {
+            refreshEnvironment();
+            var geometry = MechanicalCollisionGeometry.Get(Api, stack);
+            return isClear(createEnvelope(((BlockHelveHammer)Block).GetKinematics(stack, geometry, mptoggle), geometry));
+        }
+
+        public bool CanFitToggle(BEBehaviorMPToggle toggle, ItemStack stack)
+        {
+            if (HammerStack == null || !IsDrivenBy(toggle)) return true;
+            refreshEnvironment();
+            Cuboidd[] boxes = createEnvelope(((BlockHelveHammer)Block).GetKinematics(HammerStack, hammerGeometry, toggle, stack), hammerGeometry);
+            return isClear(boxes, toggle);
+        }
+
+        bool isClear(Cuboidd[] boxes, BEBehaviorMPToggle toggle = null)
+        {
+            toggle ??= mptoggle;
+            ignoredColliders[0] = ColliderId;
+            ignoredColliders[1] = EnvelopeId;
+            ignoredColliders[2] = toggle?.ColliderId ?? 0;
+            ignoredColliders[3] = toggle?.EnvelopeId ?? 0;
+            return boxes == null || MechanicalCollisionGeometry.IsClear(Api, boxes, Pos, ignoredTerrain, ignoredColliders);
+        }
+
+        void updateCollider(float dt)
+        {
+            Cuboidd[] boxes = kinematics?.CollisionBoxes ?? hammerGeometry?.Boxes;
+            if (boxes == null || HammerStack == null) return;
+            collider.Update(Api, Pos, boxes, HammerTransform, Block.SelectionBoxes?.Length ?? 0, dt);
         }
 
         public override void FromTreeAttributes(ITreeAttribute tree, IWorldAccessor worldAccessForResolve)
@@ -333,11 +454,26 @@ namespace Vintagestory.GameContent.Mechanics
             PlacedStack = tree.GetItemstack("placedStack");
             PlacedStack?.ResolveBlockOrItem(worldAccessForResolve);
 
-            hammerStack = tree.GetItemstack("hammerStack");
-            hammerStack?.ResolveBlockOrItem(worldAccessForResolve);
-            HammerStack = hammerStack;
-
-            rnd = tree.GetFloat("rnd");
+            ItemStack stack = tree.GetItemstack("hammerStack");
+            stack?.ResolveBlockOrItem(worldAccessForResolve);
+            bool changed = hammerStack?.Collectible != stack?.Collectible;
+            var materials = stack?.Collectible.GetCollectibleBehavior<CollectibleBehaviorMechanicalMaterial>(true)?.MaterialProperties;
+            bool materialChanged = materials?.GetMaterialKey(hammerStack) != materials?.GetMaterialKey(stack);
+            hammerStack = stack;
+            long version = tree.GetLong("hammerMotionVersion");
+            if (Api == null || worldAccessForResolve.Side == EnumAppSide.Server || changed)
+            {
+                motion.Angle = tree.GetDouble("hammerAngle");
+                motion.AngularVelocity = tree.GetDouble("hammerVelocity");
+            }
+            else if (version != motionVersion)
+            {
+                motion.Angle += (tree.GetDouble("hammerAngle") - motion.Angle) * 0.5;
+                motion.AngularVelocity = tree.GetDouble("hammerVelocity");
+            }
+            motionVersion = version;
+            if (changed) refreshHammer();
+            else if (materialChanged) setRenderer();
         }
 
         public override void ToTreeAttributes(ITreeAttribute tree)
@@ -347,7 +483,9 @@ namespace Vintagestory.GameContent.Mechanics
             if (PlacedStack == null) tree.RemoveAttribute("placedStack");
             else tree.SetItemstack("placedStack", PlacedStack);
 
-            tree.SetFloat("rnd", rnd);
+            tree.SetDouble("hammerAngle", motion.Angle);
+            tree.SetDouble("hammerVelocity", motion.AngularVelocity);
+            tree.SetLong("hammerMotionVersion", motionVersion);
         }
 
 
@@ -355,14 +493,23 @@ namespace Vintagestory.GameContent.Mechanics
         {
             base.OnBlockUnloaded();
 
-            renderer?.Dispose();
+            Dispose();
         }
 
         public override void OnBlockRemoved()
         {
             base.OnBlockRemoved();
 
+            Dispose();
+        }
+
+        public void Dispose()
+        {
+            capi?.Event.UnregisterRenderer(this, EnumRenderStage.Before);
             renderer?.Dispose();
+            renderer = null;
+            collider.Unregister(Api);
+            mptoggle = null;
         }
 
 

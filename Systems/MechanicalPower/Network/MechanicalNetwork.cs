@@ -49,6 +49,8 @@ namespace Vintagestory.GameContent.Mechanics
         const float clientAngleTolerance = 0.00001f;
         const float torqueUpdateInterval = 0.1f;
         const float maxSpeedChange = 0.05f;
+        const double blockedAngleStep = Math.PI / 720;
+        const float baselineTickTime = 1 / 50f;
         public bool fullyLoaded;
         private bool firstTick = true;
         bool hasReceivedPacket;
@@ -57,6 +59,11 @@ namespace Vintagestory.GameContent.Mechanics
         float coastingAirResistance;
         float coastingInverseInertia;
         bool coasting;
+        readonly List<BEBehaviorMPBase> tickingNodes = [];
+        BEBehaviorMPBase blockedNode;
+        int blockedDirection;
+        bool impactLoad;
+        bool motionSuspended;
 
         /// <summary>
         /// Set to false when a block with more than one connection in the network has been broken
@@ -86,7 +93,7 @@ namespace Vintagestory.GameContent.Mechanics
 
         public float Speed
         {
-            get { return speed; }
+            get { return motionSuspended ? 0 : speed; }
             set { speed = value; }
         }
 
@@ -116,6 +123,12 @@ namespace Vintagestory.GameContent.Mechanics
             BlockPos pos = node.GetPosition();
             nodes.TryGetValue(pos, out IMechanicalPowerNode previous);
             nodes[pos] = node;
+            if (previous is BEBehaviorMPBase previousBehavior)
+            {
+                tickingNodes.Remove(previousBehavior);
+                if (previousBehavior == blockedNode && previous != node) clearContact();
+            }
+            if (node is BEBehaviorMPBase behavior && behavior.RequiresNetworkTick) tickingNodes.Add(behavior);
             if (mechanicalPowerMod.Api.Side == EnumAppSide.Server)
             {
                 if ((node as IMechanicalPowerDevice)?.OutFacingForNetworkDiscovery != null) HasPowerProducer = true;
@@ -136,6 +149,7 @@ namespace Vintagestory.GameContent.Mechanics
             if (mechanicalPowerMod.Api.Side != EnumAppSide.Server)
             {
                 fullyLoaded = false;
+                if (node is BEBehaviorMPBase behavior) tickingNodes.Remove(behavior);
                 return;
             }
 
@@ -152,6 +166,8 @@ namespace Vintagestory.GameContent.Mechanics
         {
             BlockPos pos = node.GetPosition();
             if (!nodes.Remove(pos, out IMechanicalPowerNode removed)) return;
+            if (removed is BEBehaviorMPBase behavior) tickingNodes.Remove(behavior);
+            if (removed == blockedNode) clearContact();
             removeLoadPart(removed);
             if (mechanicalPowerMod.Api.Side == EnumAppSide.Server && (removed as IMechanicalPowerDevice)?.OutFacingForNetworkDiscovery != null)
             {
@@ -190,7 +206,17 @@ namespace Vintagestory.GameContent.Mechanics
                 firstTick = false;
                 mechanicalPowerMod.SendNetworkBlocksUpdateRequestToServer(this.networkId);
             }
-            if (speed == 0)
+            // Correct the unwrapped phase before predicting travel. Only prediction can be blocked locally.
+            double fromAngle = angle;
+            if (angle != serverSideAngle)
+            {
+                fromAngle += (serverSideAngle - angle) * (1f - (float)Math.Exp(-clientAngleSyncRate * dt));
+                if (Math.Abs(serverSideAngle - fromAngle) < clientAngleTolerance) fromAngle = serverSideAngle;
+            }
+            double movement = 0;
+            double serverMovement = 0;
+            motionSuspended = speed != 0 && !isMotionLoaded();
+            if (Speed == 0)
             {
                 clientSpeed = 0;
             }
@@ -201,37 +227,149 @@ namespace Vintagestory.GameContent.Mechanics
                 clientSpeed += GameMath.Clamp(speed - clientSpeed, f * -0.01f, f * 0.01f);
 
                 float direction = TurnDir == EnumRotDirection.Clockwise ^ DirectionHasReversed ? 1f : -1f;
-                angle += f * direction * clientSpeed / 10f;
-                serverSideAngle += f * direction * speed / 10f;
+                movement = f * direction * clientSpeed / 10f;
+                serverMovement = f * direction * speed / 10f;
             }
 
-            if (angle == serverSideAngle) return;
-
-            // Retain complete turns so slower gears and linked shafts keep the server's phase.
-            double diff = serverSideAngle - angle;
-            angle += diff * (1f - (float)Math.Exp(-clientAngleSyncRate * dt));
-            if (Math.Abs(serverSideAngle - angle) < clientAngleTolerance) angle = serverSideAngle;
+            double toAngle = fromAngle + movement;
+            double limit = getMoveLimit(fromAngle, toAngle, dt, out _);
+            advanceMotion(fromAngle, toAngle, dt, limit);
+            serverSideAngle += limit < 1 ? angle - fromAngle : serverMovement;
+            if (limit < 1) clientSpeed = 0;
         }
 
 
+        bool isMotionLoaded()
+        {
+            foreach (BEBehaviorMPBase node in tickingNodes)
+            {
+                if (!node.IsMotionLoaded) return false;
+            }
+            return true;
+        }
+
         public void ServerTick(float dt, long tickNumber)
         {
+            bool wasSuspended = motionSuspended;
+            motionSuspended = !isMotionLoaded();
+            if (motionSuspended)
+            {
+                if (!wasSuspended)
+                {
+                    clearContact();
+                    clearLoads();
+                    totalAvailableTorque = 0;
+                    broadcastData();
+                }
+                advanceMotion(angle, angle, dt, 1);
+                return;
+            }
+
             bool wasTurning = speed != 0;
             bool updateSpeed = tickNumber % 5 == 0;
             float tickSpeed = speed;
             elapsedTime += dt;
-            if (firstTick || updateSpeed)
+            bool sampled = firstTick || updateSpeed || wasSuspended;
+            if (sampled)
             {
                 firstTick = false;
-                updateNetwork(tickNumber, elapsedTime, false);
+                updateNetwork(tickNumber, elapsedTime, false, false);
                 elapsedTime = 0;
             }
 
-            UpdateAngle(coasting ? coast(dt) * 50f : tickSpeed * dt * 50f);
+            float travel = coasting ? coast(dt) : tickSpeed * dt;
+            double fromAngle = angle;
+            double toAngle = fromAngle + travel * 5;
+            double limit = getMoveLimit(fromAngle, toAngle, dt, out BEBehaviorMPBase contact);
+            if (Math.Abs(tickSpeed) > stoppedSpeed) addFrictionWork(travel * (float)limit);
+            advanceMotion(fromAngle, toAngle, dt, limit);
+            serverSideAngle += angle - fromAngle;
 
-            if (tickNumber % 40 == 0 || updateSpeed && wasTurning && coasting)
+            bool stopped = contact != null && limit < 1;
+            bool firstContact = stopped && blockedNode == null;
+            if (stopped)
+            {
+                blockedNode = contact;
+                blockedDirection = Math.Sign(travel);
+                impactLoad = true;
+                speed = 0;
+                coasting = false;
+                totalAvailableTorque = 0;
+                updateLoads(tickSpeed, dt, contact, -tickSpeed * torqueUpdateInterval / dt, false);
+            }
+            else if (blockedNode != null && !sampled)
+            {
+                if (isBlocked(out contact))
+                {
+                    if (impactLoad || blockedNode != contact) updateLoads(0, dt, contact, 0, false);
+                    impactLoad = false;
+                    blockedNode = contact;
+                }
+                else
+                {
+                    clearContact();
+                    updateLoads(0, dt, updateStrain: false);
+                }
+            }
+            advanceLoadStrain(dt);
+
+            if (firstContact || wasSuspended || tickNumber % 40 == 0 || updateSpeed && wasTurning && coasting)
             {
                 broadcastData();
+            }
+        }
+
+        bool isBlocked(out BEBehaviorMPBase contact)
+        {
+            contact = null;
+            return networkTorque * blockedDirection > 0 && getMoveLimit(angle, angle + blockedDirection * blockedAngleStep, baselineTickTime, out contact) == 0;
+        }
+
+        void clearContact()
+        {
+            blockedNode = null;
+            blockedDirection = 0;
+            impactLoad = false;
+        }
+
+        double getMoveLimit(double fromAngle, double toAngle, float dt, out BEBehaviorMPBase contact)
+        {
+            contact = null;
+            double limit = 1;
+            if (fromAngle == toAngle) return limit;
+
+            foreach (BEBehaviorMPBase node in tickingNodes)
+            {
+                double nodeLimit = node.GetNetworkMoveLimit(fromAngle, toAngle, dt);
+                if (nodeLimit >= limit) continue;
+                limit = nodeLimit;
+                contact = node;
+                if (limit == 0) break;
+            }
+            return limit;
+        }
+
+        void advanceMotion(double fromAngle, double toAngle, float dt, double limit)
+        {
+            angle = fromAngle + (toAngle - fromAngle) * limit;
+            float movingTime = dt * (float)limit;
+            if (movingTime > 0)
+            {
+                foreach (BEBehaviorMPBase node in tickingNodes) node.OnNetworkTick(fromAngle, angle, movingTime);
+            }
+            if (limit >= 1) return;
+
+            foreach (BEBehaviorMPBase node in tickingNodes) node.OnNetworkTick(angle, angle, dt - movingTime);
+        }
+
+        void addFrictionWork(float travel)
+        {
+            if (!Valid || !fullyLoaded || travel == 0) return;
+            foreach (MechanicalPowerPart part in loadParts.Values)
+            {
+                float resistance = coasting ? part.FrictionResistance : part.AppliedFrictionResistance;
+                if (resistance <= 0) continue;
+                part.Owner.AddFrictionWork(resistance * (float)Math.Abs(travel * 5 * part.GetRatio(angle)), part.GearFace);
             }
         }
 
@@ -242,7 +380,7 @@ namespace Vintagestory.GameContent.Mechanics
                 angle = (float)angle,
                 totalAngle = angle,
                 networkId = networkId,
-                speed = speed,
+                speed = Speed,
                 direction = (speed >= 0f ? 1 : -1),
                 totalAvailableTorque = totalAvailableTorque,
                 networkResistance = networkResistance,
@@ -272,16 +410,17 @@ namespace Vintagestory.GameContent.Mechanics
         // Should run every 5 ticks or so
         public void updateNetwork(long tick)
         {
-            updateNetwork(tick, torqueUpdateInterval);
+            if (!motionSuspended) updateNetwork(tick, torqueUpdateInterval);
         }
 
-        void updateNetwork(long tick, float dt, bool updateCoastingSpeed = true)
+        void updateNetwork(long tick, float dt, bool updateCoastingSpeed = true, bool updateStrain = true)
         {
             if (dt <= 0) return;
             // Ensure no speed discontinuities if whole network direction suddenly reverses (e.g. because a block was added or removed)
             if (DirectionHasReversed)
             {
                 speed = -speed;
+                blockedDirection = -blockedDirection;
                 DirectionHasReversed = false;
             }
 
@@ -307,9 +446,24 @@ namespace Vintagestory.GameContent.Mechanics
                 airResistance += Math.Abs(r) * r * r / 1000f;
                 totalInertia += inertia * r * r;
             }
+            totalResistance += sampleHostedFriction();
             networkTorque = totalTorque;
             networkResistance = totalResistance + speed * speed * airResistance;
-            updateLoads(speedTmp, dt);
+            float frictionScale = (float)getResistanceScale(totalTorque, networkResistance, totalInertia, speedTmp, dt / torqueUpdateInterval);
+            foreach (MechanicalPowerPart part in loadParts.Values) part.AppliedFrictionResistance = part.FrictionResistance * frictionScale;
+            if (blockedNode != null && isBlocked(out BEBehaviorMPBase contact))
+            {
+                blockedNode = contact;
+                impactLoad = false;
+                speed = 0;
+                coasting = false;
+                totalAvailableTorque = 0;
+                networkResistance = Math.Max(networkResistance, Math.Abs(totalTorque));
+                updateLoads(0, dt, contact, 0, updateStrain);
+                return;
+            }
+            clearContact();
+            updateLoads(speedTmp, dt, updateStrain: updateStrain);
 
             // 3. Unconsumed torque changes the network speed
             // Definition: Negative speed (produced by negative torque) signifies anti-clockwise rotation.  There can be negative torque depending on all the torque providers on the network and their senses.

@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
@@ -151,7 +151,7 @@ namespace Vintagestory.GameContent
             {
                 
                 if (hotbarstack == null) return true;
-                if (beb.TryAdd(byPlayer, byPlayer.Entity.Controls.CtrlKey ? 5 : 1))
+                if (beb.TryAdd(byPlayer, byPlayer.Entity.Controls.CtrlKey ? 20 : 1))
                 {
                     if (world.Side == EnumAppSide.Client) (byPlayer as IClientPlayer).TriggerFpAnimation(EnumHandInteract.HeldItemInteract);
                 }

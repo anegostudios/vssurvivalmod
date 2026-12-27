@@ -1,4 +1,4 @@
-﻿using Vintagestory.API.Common;
+using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 
@@ -56,7 +56,8 @@ namespace Vintagestory.GameContent
         public float EnterDormancyTemp;
         public float DieBelowTemp;
         public BlockDropItemStack[] FruitStacks;
-        public double lastCheckAtTotalDays = 0;
+
+        public float warmDays = 0;
         public double lastStateChangeTotalDays = 0;
         public double vernalizedHours = 0;
         public EnumTreeCycleType CycleType = EnumTreeCycleType.Deciduous;
@@ -88,7 +89,6 @@ namespace Vintagestory.GameContent
         public void FromTreeAttributes(ITreeAttribute tree)
         {
             State = (EnumFruitTreeState)tree.GetInt("rootFruitTreeState", (int)EnumFruitTreeState.Empty);
-            lastCheckAtTotalDays = tree.GetDouble("lastCheckAtTotalDays");
             vernalizedHours = tree.GetDouble("vernalizedHours");
             lastStateChangeTotalDays = tree.GetDouble("lastStateChangeTotalDays");
 
@@ -97,6 +97,7 @@ namespace Vintagestory.GameContent
             RipeDays = tree.GetFloat("ripeDays");
             GrowthStepDays = tree.GetFloat("growthStepDays");
             RootSizeMul = tree.GetFloat("rootSizeMul");
+            warmDays = tree.GetFloat("warmDays");
 
             DieBelowTemp = tree.GetFloat("dieBelowTemp");
             CycleType = (EnumTreeCycleType)tree.GetInt("cycleType");
@@ -117,7 +118,6 @@ namespace Vintagestory.GameContent
         public void ToTreeAttributes(ITreeAttribute tree)
         {
             tree.SetInt("rootFruitTreeState", (int)State);
-            tree.SetDouble("lastCheckAtTotalDays", lastCheckAtTotalDays);
             tree.SetDouble("lastStateChangeTotalDays", lastStateChangeTotalDays);
             tree.SetDouble("vernalizedHours", vernalizedHours);
 
@@ -126,7 +126,8 @@ namespace Vintagestory.GameContent
             tree.SetFloat("ripeDays", RipeDays);
             tree.SetFloat("growthStepDays", GrowthStepDays);
             tree.SetFloat("rootSizeMul", RootSizeMul);
-            
+            tree.SetFloat("warmDays", warmDays);
+
             tree.SetFloat("dieBelowTemp", DieBelowTemp);
             tree.SetInt("cycleType", (int)CycleType);
 

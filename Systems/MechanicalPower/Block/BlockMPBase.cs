@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
@@ -14,7 +15,9 @@ namespace Vintagestory.GameContent.Mechanics
     {
         public float RotationalInertia { get; private set; } = 1f;
         public float MaxTorque { get; private set; } // 0 means the part never strains
+        public float HeatCapacity { get; private set; } // Effective contact capacity in friction work per degree Celsius
         public EnumMechanicalPowerConnectorFlags ConnectorFlags { get; private set; } = EnumMechanicalPowerConnectorFlags.All;
+        [MemberNotNullWhen(true, nameof(materialProperties))]
         public bool UsesMaterialAttributes => materialProperties != null;
         public MechanicalMaterialProperties MaterialProperties => materialProperties;
 
@@ -24,12 +27,16 @@ namespace Vintagestory.GameContent.Mechanics
         string materialMeshCacheKey;
         // Material group, such as wood, then the rating offset for each of its materials
         Dictionary<string, Dictionary<string, float>> maxTorqueGains;
+        // Shaft material group, then the shape elements of the shaft drawn for it
+        Dictionary<string, string> shaftElements;
 
         public override void OnLoaded(ICoreAPI api)
         {
             RotationalInertia = Attributes?["mechanicalPower"]?["rotationalInertia"].AsFloat(RotationalInertia) ?? RotationalInertia;
             MaxTorque = Attributes?["mechanicalPower"]?["maxTorque"].AsFloat() ?? 0;
+            HeatCapacity = Attributes?["mechanicalPower"]?["heatCapacity"].AsFloat() ?? 0;
             maxTorqueGains = Attributes?["mechanicalPower"]?["maxTorqueGains"].AsObject<Dictionary<string, Dictionary<string, float>>>();
+            shaftElements = Attributes?["shaftElements"].AsObject<Dictionary<string, string>>();
             string connectorFlags = Attributes?["mechanicalPower"]?["connectorFlags"].AsString();
             if (connectorFlags != null)
             {
@@ -39,11 +46,14 @@ namespace Vintagestory.GameContent.Mechanics
             materialProperties = MechanicalMaterialProperties.Load(api, this, Textures);
             if (UsesMaterialAttributes) materialMeshCacheKey = $"{Code}-materialMeshRefs";
             base.OnLoaded(api);
+
+            if (UsesMaterialAttributes) materialProperties.AddAllTypesToCreativeInventory(api);
         }
 
-        public float GetMaxTorque(ItemStack stack)
+        public float GetMaxTorque(ItemStack stack) => GetMaxTorque(stack, MaxTorque, maxTorqueGains);
+
+        public static float GetMaxTorque(ItemStack stack, float maxTorque, Dictionary<string, Dictionary<string, float>> maxTorqueGains)
         {
-            float maxTorque = MaxTorque;
             if (maxTorqueGains == null || stack == null) return maxTorque;
 
             foreach (var (group, gains) in maxTorqueGains)
@@ -51,6 +61,25 @@ namespace Vintagestory.GameContent.Mechanics
                 if (stack.Attributes.GetString(group) is string material && gains.TryGetValue(material, out float gain)) maxTorque += gain;
             }
             return maxTorque;
+        }
+
+        public override byte[] GetLightHsv(IBlockAccessor blockAccessor, BlockPos pos, ItemStack stack = null)
+        {
+            if (pos == null) return base.GetLightHsv(blockAccessor, pos, stack);
+
+            var burning = blockAccessor.GetBlockEntity(pos)?.GetBehavior<BEBehaviorBurning>();
+            return burning?.IsBurning == true && burning.FireBlock != null ? burning.FireBlock.LightHsv : base.GetLightHsv(blockAccessor, pos, stack);
+        }
+
+        public override CombustibleProperties GetCombustibleProperties(IWorldAccessor world, ItemStack itemstack, BlockPos pos)
+        {
+            if (itemstack == null && pos != null)
+            {
+                ItemStack fuel = GetBEBehavior<BEBehaviorMPBase>(pos)?.GetFireFuel();
+                if (fuel != null) return fuel.Collectible.GetCombustibleProperties(world, fuel, null);
+            }
+
+            return base.GetCombustibleProperties(world, itemstack, pos);
         }
 
         public override void OnUnloaded(ICoreAPI api)
@@ -69,8 +98,20 @@ namespace Vintagestory.GameContent.Mechanics
             return other == null || (ConnectorFlags & other.ConnectorFlags) != 0;
         }
 
+        public bool HasCompatibleConnector(IWorldAccessor world, BlockPos pos, BlockMPBase other)
+        {
+            return world.BlockAccessor.GetBlockEntity(pos)?.GetBehavior<BEBehaviorMPBase>()?.HasCompatibleConnector(other) ?? HasCompatibleConnector(other);
+        }
+
+        // A fitted part such as a toggle can name its connector in the same mechanicalPower attributes as a block.
+        public static EnumMechanicalPowerConnectorFlags? GetConnectorFlags(ItemStack stack) => stack?.Collectible?.Attributes?["mechanicalPower"]?["connectorFlags"].AsObject<EnumMechanicalPowerConnectorFlags?>();
+
         // The shaftMaterial attribute names the material group a shaft is made from.
-        public static string GetShaftMaterial(ItemStack stack) => stack?.Attributes.GetString(stack.ItemAttributes?["shaftMaterial"].AsString("wood") ?? "wood");
+        public static string GetShaftMaterialGroup(ItemStack stack) => stack?.Collectible?.Attributes?["shaftMaterial"].AsString("wood") ?? "wood";
+
+        public static string GetShaftMaterial(ItemStack stack) => stack?.Attributes.GetString(GetShaftMaterialGroup(stack));
+
+        public string GetShaftElement(ItemStack axleStack) => shaftElements?.GetValueOrDefault(GetShaftMaterialGroup(axleStack));
 
         public static bool FitsShaftAt(IWorldAccessor world, BlockPos pos, BlockFacing face, string material)
         {
@@ -215,23 +256,35 @@ namespace Vintagestory.GameContent.Mechanics
         {
             base.OnBeforeRender(capi, itemstack, target, ref renderinfo);
 
-            string materialKey = GetMaterialKey(itemstack);
+            string materialKey = getInventoryMeshKey(itemstack);
             if (materialKey == null) return;
 
             Dictionary<string, MultiTextureMeshRef> meshRefs = ObjectCacheUtil.GetOrCreate(capi, materialMeshCacheKey, () => new Dictionary<string, MultiTextureMeshRef>());
             if (!meshRefs.TryGetValue(materialKey, out MultiTextureMeshRef meshRef))
             {
-                MeshData mesh = capi.TesselatorManager.CreateMesh(Code + " material stack", ShapeInventory ?? Shape, (shape, name) => GetMaterialTextureSource(capi, shape, name, itemstack));
+                var (model, textures) = getInventoryModel(itemstack);
+                MeshData mesh = capi.TesselatorManager.CreateMesh(Code + " material stack", model, (shape, name) => getMaterialTextureSource(capi, shape, name, textures));
                 meshRefs[materialKey] = meshRef = capi.Render.UploadMultiTextureMesh(mesh);
             }
 
             renderinfo.ModelRef = meshRef;
         }
 
+        protected virtual string getInventoryMeshKey(ItemStack stack) => GetMaterialKey(stack);
+
+        protected virtual (CompositeShape Shape, IDictionary<string, CompositeTexture> Textures) getInventoryModel(ItemStack stack)
+        {
+            return (ShapeInventory ?? Shape, materialProperties?.GetMaterialTextures(stack));
+        }
+
         // Textures for meshes made per material, such as inventory items and chunk tesselated attachments.
         public ITexPositionSource GetMaterialTextureSource(ICoreClientAPI capi, Shape shape, string sourceForLogging, ItemStack stack)
         {
-            var textures = materialProperties?.GetMaterialTextures(stack);
+            return getMaterialTextureSource(capi, shape, sourceForLogging, materialProperties?.GetMaterialTextures(stack));
+        }
+
+        ITexPositionSource getMaterialTextureSource(ICoreClientAPI capi, Shape shape, string sourceForLogging, IDictionary<string, CompositeTexture> textures)
+        {
             if (textures == null) return capi.Tesselator.GetTextureSource(this);
 
             return new ShapeTextureSource(capi, shape, sourceForLogging, textures, path => path);

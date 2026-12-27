@@ -425,7 +425,7 @@ namespace Vintagestory.GameContent
 
             if (voxelMat == EnumVoxelMaterial.Slag)
             {
-                slagPieces.Color = workItemStack.Collectible.GetRandomColor(Api as ICoreClientAPI, workItemStack);
+                if (Api is ICoreClientAPI capi) slagPieces.Color = workItemStack.Collectible.GetRandomColor(capi, workItemStack);
                 slagPieces.MinPos = Pos.ToVec3d().AddCopy(voxelPos.X / 16f, voxYOff + voxelPos.Y / 16f + 0.0625f, voxelPos.Z / 16f);
                 slagPieces.ColorByItem = workItemStack.Item;
                 Api.World.SpawnParticles(slagPieces, byPlayer);
@@ -541,14 +541,12 @@ namespace Vintagestory.GameContent
 
         void onHelveHitSuccess(EnumVoxelMaterial mat, Vec3i usableMetalVoxel, int x, int y, int z)
         {
-            if (Api.World.Side == EnumAppSide.Client)
-            {
-                spawnParticles(new Vec3i(x, y, z), mat == EnumVoxelMaterial.Empty ? EnumVoxelMaterial.Metal : mat, null);
-                if (usableMetalVoxel != null) spawnParticles(usableMetalVoxel, EnumVoxelMaterial.Metal, null);
-            }
+            spawnParticles(new Vec3i(x, y, z), mat == EnumVoxelMaterial.Empty ? EnumVoxelMaterial.Metal : mat, null);
+            if (usableMetalVoxel != null) spawnParticles(usableMetalVoxel, EnumVoxelMaterial.Metal, null);
 
             RegenMeshAndSelectionBoxes();
             CheckIfFinished(null);
+            if (workItemStack != null && Api.Side == EnumAppSide.Server) MarkDirty();
         }
 
         private Vec3i findFreeMetalVoxel()

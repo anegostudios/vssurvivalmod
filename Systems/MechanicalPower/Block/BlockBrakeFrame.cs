@@ -38,7 +38,7 @@ namespace Vintagestory.GameContent.Mechanics
 
             string sourceForLogging = $"{Code} frame";
             Shape shape = API.Common.Shape.TryGet(capi, engaged ? Shape.Base.Clone().WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json") : openedShapeLoc);
-            tesselator.TesselateShape(sourceForLogging, shape, out mesh, GetMaterialTextureSource(capi, shape, sourceForLogging, frameStack), new Vec3f(Shape.rotateX, Shape.rotateY, Shape.rotateZ));
+            tesselator.TesselateShape(sourceForLogging, shape, out mesh, GetMaterialTextureSource(capi, shape, sourceForLogging, frameStack), new Vec3f(Shape.rotateX, Shape.rotateY, Shape.rotateZ), selectiveElements: Shape.SelectiveElements);
             return meshes[key] = mesh;
         }
     }

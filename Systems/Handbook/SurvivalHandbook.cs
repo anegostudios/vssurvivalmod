@@ -47,6 +47,7 @@ namespace Vintagestory.GameContent
             api.Event.LevelFinalize += Event_LevelFinalize;
             api.RegisterLinkProtocol("handbook", onHandBookLinkClicked);
             api.RegisterLinkProtocol("handbooksearch", onHandBookSearchLinkClicked);
+            api.RegisterLinkProtocol("handbookfilter", onHandBookFilterLinkClicked);
         }
 
         private void onHandBookSearchLinkClicked(LinkTextComponent comp)
@@ -55,6 +56,14 @@ namespace Vintagestory.GameContent
             if (!dialog.IsOpened()) dialog.TryOpen();
 
             dialog.Search(text);
+        }
+
+        private void onHandBookFilterLinkClicked(LinkTextComponent comp)
+        {
+            string text = comp.Href.Substring("handbookfilter://".Length);
+            if (!dialog.IsOpened()) dialog.TryOpen();
+
+            dialog.RegexFilter(text);
         }
 
         private void onHandBookLinkClicked(LinkTextComponent comp)
@@ -67,7 +76,7 @@ namespace Vintagestory.GameContent
             if (target.StartsWithOrdinal("tab-"))
             {
                 if (!dialog.IsOpened()) dialog.TryOpen();
-                dialog.selectTab(target.Substring(4));
+                dialog.SelectTab(target.Substring(4));
                 return;
             }
 
@@ -167,7 +176,11 @@ namespace Vintagestory.GameContent
 
         protected List<ItemStack> SetupBehaviorAndGetItemStacks()
         {
-            List<ItemStack> allstacks = new List<ItemStack>();
+            List<ItemStack> allstacks = [];
+            List<ItemStack> allCookingContainers = [];
+            List<ItemStack> allFuels = [];
+            List<ItemStack> allMolds = [];
+            List<ItemStack> allAnvils = [];
 
             foreach (CollectibleObject obj in capi.World.Collectibles)
             {
@@ -184,9 +197,20 @@ namespace Vintagestory.GameContent
                 foreach (ItemStack stack in stacks)
                 {
                     allstacks.Add(stack);
+                    if (stack.ItemAttributes?.KeyExists("cookingContainerSlots") == true) allCookingContainers.Add(stack);
+
+                    var combustibleProps = stack.Collectible?.GetCombustibleProperties(capi.World, stack, null);
+                    if (combustibleProps != null && (combustibleProps.BurnDuration > 0 || combustibleProps.BurnTemperature > 0)) allFuels.Add(stack);
+
+                    if (stack.Collectible is BlockToolMold or BlockIngotMold) allMolds.Add(stack);
+                    if (stack.Collectible is BlockAnvil) allAnvils.Add(stack);
                 }
             }
 
+            ObjectCacheUtil.GetOrCreate(capi, "handbookallcookingcontainers", allCookingContainers.ToArray);
+            ObjectCacheUtil.GetOrCreate(capi, "handbookallfuels", allFuels.ToArray);
+            ObjectCacheUtil.GetOrCreate(capi, "handbookallmolds", allMolds.ToArray);
+            ObjectCacheUtil.GetOrCreate(capi, "handbookallanvils", allAnvils.ToArray);
             return allstacks;
         }
 

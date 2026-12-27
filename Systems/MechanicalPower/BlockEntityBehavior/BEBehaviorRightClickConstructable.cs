@@ -42,6 +42,8 @@ namespace Vintagestory.GameContent
         }
 
 
+        public string[] GetNextShapeElements() => rcc.GetShapeElements(CurrentCompletedStage + 1);
+
         public bool OnBlockInteractStart(IWorldAccessor world, IPlayer byPlayer, BlockSelection blockSel, ref EnumHandling handling)
         {
             handling = EnumHandling.PreventDefault;
@@ -59,14 +61,15 @@ namespace Vintagestory.GameContent
         public override void FromTreeAttributes(ITreeAttribute tree, IWorldAccessor worldAccessForResolve)
         {
             base.FromTreeAttributes(tree, worldAccessForResolve);
+            int previousStage = CurrentCompletedStage;
             rcc.FromTreeAttributes(tree);
+            if (Api != null && CurrentCompletedStage != previousStage) updateShape();
         }
 
         public override void ToTreeAttributes(ITreeAttribute tree)
         {
             rcc.ToTreeAttributes(tree);
             base.ToTreeAttributes(tree);
-            updateShape();
         }
 
         public override bool OnTesselation(ITerrainMeshPool mesher, ITesselatorAPI tessThreadTesselator)

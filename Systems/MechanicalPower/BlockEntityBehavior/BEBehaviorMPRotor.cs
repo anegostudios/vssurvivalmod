@@ -18,7 +18,10 @@ namespace Vintagestory.GameContent.Mechanics
         protected double capableSpeed;
         protected double lastMsAngle;
         protected BlockFacing ownFacing;
+        protected MechanicalPartCollider collider;
+        protected MechanicalRotor rotor;
 
+        public override bool IsMotionLoaded => rotor == null || rotor.IsLoaded(Api.World.BlockAccessor);
 
         protected virtual AssetLocation Sound { get; }
         protected virtual float GetSoundVolume() => 0f;
@@ -72,23 +75,54 @@ namespace Vintagestory.GameContent.Mechanics
         {
             base.Initialize(api, properties);
 
-            switch (ownFacing.Code)
-            {
-                case "north":
-                case "south":
-                    AxisSign = new int[] { 0, 0, -1 };
-                    break;
-
-                case "east":
-                case "west":
-                    AxisSign = new int[] { -1, 0, 0 };
-                    break;
-            }
+            if (ownFacing.IsHorizontal) SetRotorAxis(ownFacing.Axis);
 
             if (Api.Side == EnumAppSide.Client)
             {
                 updateShape(api.World);
             }
+        }
+
+        protected void refreshRotor(MechanicalRotor replacement)
+        {
+            if (rotor != replacement)
+            {
+                collider?.Unregister(Api);
+                collider ??= new MechanicalPartCollider();
+                rotor = replacement;
+            }
+            rotor.Update(Api, collider, UnwrappedAngleRad, Block.SelectionBoxes?.Length ?? 0, 0);
+        }
+
+        public Cuboidf[] GetRotorSelectionBoxes(Cuboidf[] baseBoxes) => rotor?.GetSelectionBoxes(UnwrappedAngleRad, baseBoxes ?? []) ?? baseBoxes;
+
+        public override MechanicalRotationSweep GetRotationSweep(long colliderId, double fromAngle, double toAngle)
+        {
+            if (rotor == null || colliderId != collider.Id || AngleTransform != null) return null;
+            rotor.Sweep.Begin(GetShaftAngle(fromAngle), GetShaftAngle(toAngle));
+            return rotor.Sweep;
+        }
+
+        public override double GetNetworkMoveLimit(double fromAngle, double toAngle, float dt)
+        {
+            return rotor?.GetNetworkMoveLimit(this, fromAngle, toAngle, collider.Id) ?? 1;
+        }
+
+        public override void OnNetworkTick(double fromAngle, double toAngle, float dt)
+        {
+            rotor?.Update(Api, collider, GetShaftAngle(toAngle), Block.SelectionBoxes?.Length ?? 0, dt);
+        }
+
+        public override void OnBlockRemoved()
+        {
+            collider?.Unregister(Api);
+            base.OnBlockRemoved();
+        }
+
+        public override void OnBlockUnloaded()
+        {
+            collider?.Unregister(Api);
+            base.OnBlockUnloaded();
         }
 
         public override float GetResistance()

@@ -16,6 +16,8 @@ namespace Vintagestory.GameContent.Mechanics
         readonly Dictionary<string, MultiTextureMeshRef> materialMeshes = [];
         ICoreAPI api = null!;
         Item item = null!;
+        float maxTorque;
+        Dictionary<string, Dictionary<string, float>>? maxTorqueGains;
 
         public MechanicalMaterialProperties MaterialProperties { get; private set; } = null!;
 
@@ -24,9 +26,16 @@ namespace Vintagestory.GameContent.Mechanics
             base.OnLoaded(api);
             this.api = api;
             item = collObj as Item ?? throw new InvalidOperationException($"{collObj.Code} is not an item, so it cannot use the MechanicalMaterial behavior.");
+            var power = item.Attributes?["mechanicalPower"];
+            maxTorque = power?["maxTorque"].AsFloat() ?? 0;
+            maxTorqueGains = power?["maxTorqueGains"].AsObject<Dictionary<string, Dictionary<string, float>>>();
             MaterialProperties = MechanicalMaterialProperties.Load(api, item, item.Textures)
                                  ?? throw new InvalidOperationException($"{collObj.Code} uses the MechanicalMaterial behavior without materialVariants.");
+
+            MaterialProperties.AddAllTypesToCreativeInventory(api);
         }
+
+        public float GetMaxTorque(ItemStack stack) => BlockMPBase.GetMaxTorque(stack, maxTorque, maxTorqueGains);
 
         public override void OnUnloaded(ICoreAPI api)
         {

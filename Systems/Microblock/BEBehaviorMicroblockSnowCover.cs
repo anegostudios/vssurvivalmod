@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -64,19 +64,28 @@ namespace Vintagestory.GameContent
             tree["groundSnowCuboids"] = new IntArrayAttribute(GroundSnowCuboids.ToArray());
         }
 
-
-        CuboidWithMaterial[] aboveCuboids = null;
+        [ThreadStatic]
+        static bool[,] snowVoxelVisited;
 
         void buildSnowCuboids(BoolArray16x16x16 Voxels)
         {
             List<uint> snowCuboids = new List<uint>();
             List<uint> groundSnowCuboids = new List<uint>();
+            CuboidWithMaterial[] aboveCuboids = null;
 
             var aboveBe = Api?.World.BlockAccessor.GetBlockEntity(Pos.UpCopy()) as BlockEntityMicroBlock;
-            CuboidWithMaterial[] newAboveCuboids = null;
+            if (aboveBe != null)
+            {
+                aboveCuboids = new CuboidWithMaterial[aboveBe.VoxelCuboids.Count];
+                for (int j = 0; j < aboveCuboids.Length; j++)
+                {
+                    BlockEntityMicroBlock.FromUint(aboveBe.VoxelCuboids[j], aboveCuboids[j] = new CuboidWithMaterial());
+                }
+            }
 
-           
-            bool[,] snowVoxelVisited = new bool[16, 16];
+            CuboidWithMaterial cub = new CuboidWithMaterial();
+            if (snowVoxelVisited == null) snowVoxelVisited = new bool[16, 16];
+            else Array.Clear(snowVoxelVisited);
 
             for (int dy = 15; dy >= 0; dy--)
             {
@@ -90,45 +99,15 @@ namespace Vintagestory.GameContent
 
                         if (!search) continue;
 
-                        if (dy == 15)
-                        {
-                            if (aboveBe != null)
-                            {
-                                if (newAboveCuboids == null)
-                                {
-                                    newAboveCuboids = new CuboidWithMaterial[aboveBe.VoxelCuboids.Count];
-                                    for (int i = 0; i < newAboveCuboids.Length; i++)
-                                    {
-                                        BlockEntityMicroBlock.FromUint(aboveBe.VoxelCuboids[i], newAboveCuboids[i] = new CuboidWithMaterial());
-                                    }
-                                }
-
-                                for (int i = 0; i < newAboveCuboids.Length; i++)
-                                {
-                                    if (newAboveCuboids[i].Contains(dx, dy, dz)) continue;
-                                }
-                            }
-
-                        }
-
-                        CuboidWithMaterial cub = new CuboidWithMaterial()
-                        {
-                            Material = 0,
-                            X1 = dx,
-                            Y1 = dy,
-                            Z1 = dz,
-                            X2 = dx + 0,
-                            Y2 = dy + 1,
-                            Z2 = dz + 0
-                        };
-
+                        cub.Set(dx, dy, dz, dx + 0, dy + 1, dz + 0);
+                        
                         // Try grow this cuboid for as long as we can
                         bool didGrowAny = true;
                         while (didGrowAny)
                         {
                             didGrowAny = false;
-                            didGrowAny |= TrySnowableSurfaceGrowX(cub, Voxels, snowVoxelVisited, ground);
-                            didGrowAny |= TrySnowableSurfaceGrowZ(cub, Voxels, snowVoxelVisited, ground);
+                            didGrowAny |= TrySnowableSurfaceGrowX(cub, Voxels, snowVoxelVisited, ground, aboveCuboids);
+                            didGrowAny |= TrySnowableSurfaceGrowZ(cub, Voxels, snowVoxelVisited, ground, aboveCuboids);
                         }
 
                         if (cub.SizeX == 0 || cub.SizeZ == 0) continue;
@@ -149,13 +128,10 @@ namespace Vintagestory.GameContent
                         {
                             snowCuboids.Add(BlockEntityMicroBlock.ToUint(cub));
                         }
-
-                        break;
                     }
                 }
             }
 
-            this.aboveCuboids = newAboveCuboids;
             this.GroundSnowCuboids = groundSnowCuboids;
             this.SnowCuboids = snowCuboids;
         }
@@ -189,7 +165,7 @@ namespace Vintagestory.GameContent
 
         #region Snowgrow
 
-        protected bool TrySnowableSurfaceGrowX(CuboidWithMaterial cub, BoolArray16x16x16 voxels, bool[,] voxelVisited, bool ground)
+        protected bool TrySnowableSurfaceGrowX(CuboidWithMaterial cub, BoolArray16x16x16 voxels, bool[,] voxelVisited, bool ground, CuboidWithMaterial[] aboveCuboids)
         {
             if (cub.X2 > 15) return false;
 
@@ -198,7 +174,7 @@ namespace Vintagestory.GameContent
                 z = Math.Min(15, z);
                 if (aboveCuboids != null)
                 {
-                    for (int i = 0; i < aboveCuboids.Length; i++) if (aboveCuboids[i].Contains(cub.X2, 0, z)) return false;
+                    for (int i = 0; i < aboveCuboids.Length; i++) if (aboveCuboids[i].Contains(cub.X2, z)) return false;
                 }
 
                 if (voxels[cub.X2, cub.Y1, z] == ground || voxelVisited[cub.X2, z] || (cub.Y1 < 15 && voxels[cub.X2, cub.Y1 + 1, z])) return false;
@@ -208,7 +184,7 @@ namespace Vintagestory.GameContent
             return true;
         }
 
-        protected bool TrySnowableSurfaceGrowZ(CuboidWithMaterial cub, BoolArray16x16x16 voxels, bool[,] voxelVisited, bool ground)
+        protected bool TrySnowableSurfaceGrowZ(CuboidWithMaterial cub, BoolArray16x16x16 voxels, bool[,] voxelVisited, bool ground, CuboidWithMaterial[] aboveCuboids)
         {
             if (cub.Z2 > 15) return false;
 
@@ -217,7 +193,7 @@ namespace Vintagestory.GameContent
                 x = Math.Min(15, x);
                 if (aboveCuboids != null)
                 {
-                    for (int i = 0; i < aboveCuboids.Length; i++) if (aboveCuboids[i].Contains(x, 0, cub.Z2)) return false;
+                    for (int i = 0; i < aboveCuboids.Length; i++) if (aboveCuboids[i].Contains(x, cub.Z2)) return false;
                 }
 
                 if (voxels[x, cub.Y1, cub.Z2] == ground || voxelVisited[x, cub.Z2] || (cub.Y1 < 15 && voxels[x, cub.Y1 + 1, cub.Z2])) return false;
@@ -239,7 +215,7 @@ namespace Vintagestory.GameContent
             if (SnowLevel == 0)
             {
                 var abovebe = Api.World.BlockAccessor.GetBlockEntity(Pos.UpCopy()) as BlockEntityMicroBlock;
-                if (abovebe != null && abovebe.Block.snowLevel > 0 && abovebe.VolumeRel < 1 / 16f)
+                if (abovebe != null && abovebe.Block.snowLevel > 0)
                 {
                     SnowLevel = (int)abovebe.Block.snowLevel;
                 }
@@ -297,7 +273,7 @@ namespace Vintagestory.GameContent
             {
                 var abovebe = Api.World.BlockAccessor.GetBlockEntity(Pos.Up()) as BlockEntityMicroBlock;
                 Pos.Down();  // reverse the Pos.Up() without creating a new BlockPos object
-                if (abovebe != null && abovebe.Block.snowLevel > 0 && abovebe.VolumeRel < 1 / 16f)
+                if (abovebe != null && abovebe.Block.snowLevel > 0)
                 {
                     SnowLevel = (int)abovebe.Block.snowLevel;
                 }

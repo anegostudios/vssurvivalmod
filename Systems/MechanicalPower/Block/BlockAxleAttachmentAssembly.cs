@@ -55,6 +55,36 @@ namespace Vintagestory.GameContent.Mechanics
             return true;
         }
 
+        public void RemovePart(IWorldAccessor world, BlockPos pos, bool removeAxle)
+        {
+            BlockEntity be = world.BlockAccessor.GetBlockEntity(pos);
+            ItemStack? remaining = removeAxle
+                ? be.GetBehavior<BEBehaviorAxleAttachmentFrame>().GetFrameStack() ?? new ItemStack(FrameBlock)
+                : be.GetBehavior<BEBehaviorMPAxle>().GetPlacedStack();
+            if (remaining == null) remaining = Array.Find(base.GetDrops(world, pos, null), stack => stack.Block is BlockAxle);
+            if (remaining == null) return;
+            Block replacement = removeAxle ? FrameBlock : world.GetBlock(remaining.Block.CodeWithVariant("rotation", Variant["rotation"]))
+                                                        ?? throw new InvalidOperationException($"Axle {remaining.Block.Code} has no rotation {Variant["rotation"]}");
+            TreeAttribute state = new();
+            be.ToTreeAttributes(state);
+            if (removeAxle) state.RemoveAttribute("mechanicalMaterialStack");
+            else state.RemoveAttribute("frameStack");
+
+            world.BlockAccessor.SetBlock(replacement.BlockId, pos);
+            BlockEntity replacementEntity = world.BlockAccessor.GetBlockEntity(pos);
+            replacementEntity.FromTreeAttributes(state, world);
+            replacementEntity.OnBlockPlaced(remaining);
+            if (replacement is BlockMPBase mechanicalBlock) mechanicalBlock.WasPlaced(world, pos, null);
+            replacementEntity.MarkDirty(true);
+            world.BlockAccessor.TriggerNeighbourBlockUpdate(pos);
+        }
+
+        public override bool HasMechPowerConnectorAt(IWorldAccessor world, BlockPos pos, BlockFacing face, BlockMPBase forBlock)
+        {
+            return (IsRadialAxleConnection(face, forBlock) || HasCompatibleConnector(world, pos, forBlock))
+                && base.HasMechPowerConnectorAt(world, pos, face, forBlock);
+        }
+
         public virtual bool CanHostSpurGear(BlockFacing face, float radius)
         {
             Cuboidf gearBox = BlockSpurGear.GetCollisionBox(face, radius);

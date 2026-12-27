@@ -27,6 +27,7 @@ namespace Vintagestory.GameContent
 
         string titleCached;
         public override bool IsDuplicate => false;
+        public override bool IsCraftable => false;
 
         public GuiHandbookTextPage()
         {

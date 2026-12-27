@@ -344,7 +344,7 @@ namespace Vintagestory.GameContent
                 {
                     continue;
                 }
-                mesher.AddMeshData(getMesh(slot), tfMatrices[index]);
+                mesher.AddMeshData(getOrCreateMesh(slot, index), tfMatrices[index]);
             }
 
             return base.OnTesselation(mesher, tessThreadTesselator);

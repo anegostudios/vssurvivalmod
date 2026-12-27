@@ -74,6 +74,16 @@ namespace Vintagestory.GameContent
         public float rotateX;
         public float rotateY { get; internal set; }
         public float rotateZ;
+
+        private const float WrenchStep = GameMath.PIHALF / 4;
+        private const ushort RotationMask = 0xfff;
+        private const ushort LegacyRotation = 1 << 12;
+        private ushort wrenchRotation;
+        internal int WrenchSteps => wrenchRotation & RotationMask;
+        public float wrenchRotateX => (wrenchRotation & 15) * WrenchStep;
+        public float wrenchRotateY => ((wrenchRotation >> 4) & 15) * WrenchStep;
+        public float wrenchRotateZ => ((wrenchRotation >> 8) & 15) * WrenchStep;
+
         public bool Collected;
 
         public string overrideTextureCode;
@@ -155,25 +165,50 @@ namespace Vintagestory.GameContent
 
         public virtual MeshData createMesh(IShapeTypeProps cprops, bool forLOD2 = false)
         {
-            bool noOffset = offsetX == 0 && offsetY == 0 && offsetZ == 0;
-            float angleY = rotateY + cprops.Rotation.Y * GameMath.DEG2RAD;
-
-            MeshData mesh;
             MeshData baseMesh = clutterBlock.GetOrCreateMesh(cprops, null, overrideTextureCode, forLOD2);
-            if (cprops.RandomizeYSize && clutterBlock?.AllowRandomizeDims != false)
-            {
-                mesh = baseMesh.Clone().Rotate(Origin, rotateX, angleY, rotateZ).Scale(Vec3f.Zero, 1, 0.98f + GameMath.MurmurHash3Mod(Pos.X, Pos.Y, Pos.Z, 1000) / 1000f * 0.04f, 1);
-            }
-            else
-            {
+            return TransformMesh(baseMesh, cprops);
+        }
 
-                if (rotateX == 0 && angleY == 0 && rotateZ == 0 && noOffset) mesh = baseMesh;
-                else mesh = baseMesh.Clone().Rotate(Origin, rotateX, angleY, rotateZ);
+        internal MeshData TransformMesh(MeshData baseMesh, IShapeTypeProps cprops, bool forceClone = false)
+        {
+            bool hasOffset = offsetX != 0 || offsetY != 0 || offsetZ != 0;
+
+            float typeAngle = cprops.Rotation.Y * GameMath.DEG2RAD;
+            float angleY = rotateY;
+            if (rotateZ == 0 || (wrenchRotation & LegacyRotation) != 0)
+            {
+                angleY += typeAngle;
+                typeAngle = 0;
             }
 
-            if (!noOffset) mesh.Translate(offsetX, offsetY, offsetZ);
+            bool doRandomizeHeight = cprops.RandomizeYSize && clutterBlock?.AllowRandomizeDims != false;
+            bool hasBaseRotation = rotateX != 0 || angleY != 0 || rotateZ != 0;
+            bool hasWrenchRotation = WrenchSteps != 0;
+
+            if (!forceClone && !hasBaseRotation && !hasWrenchRotation && !hasOffset && !doRandomizeHeight) return baseMesh;
+
+            MeshData mesh = baseMesh.Clone();
+            if (typeAngle != 0) mesh.Rotate(Origin, 0, typeAngle, 0);
+            if (hasBaseRotation) mesh.Rotate(Origin, rotateX, angleY, rotateZ);
+            if (hasWrenchRotation) mesh.Rotate(Origin, wrenchRotateX, wrenchRotateY, wrenchRotateZ);
+            if (doRandomizeHeight) mesh.Scale(Vec3f.Zero, 1, 0.98f + GameMath.MurmurHash3Mod(Pos.X, Pos.Y, Pos.Z, 1000) / 1000f * 0.04f, 1);
+            if (hasOffset) mesh.Translate(offsetX, offsetY, offsetZ);
 
             return mesh;
+        }
+
+        internal BlockFacing GetLocalFace(BlockFacing face)
+        {
+            if (WrenchSteps == 0 && rotateX == 0 && rotateY == 0 && rotateZ == 0) return face;
+
+            Span<float> m = stackalloc float[16];
+            Mat4f.RotateXYZ(m, wrenchRotateX, wrenchRotateY, wrenchRotateZ);
+            Mat4f.RotateByXYZ(m, rotateX, rotateY, rotateZ);
+            Vec3f n = face.Normalf;
+            return BlockFacing.FromVector(
+                m[0] * n.X + m[1] * n.Y + m[2] * n.Z,
+                m[4] * n.X + m[5] * n.Y + m[6] * n.Z,
+                m[8] * n.X + m[9] * n.Y + m[10] * n.Z);
         }
 
         public override void OnBlockPlaced(ItemStack byItemStack = null)
@@ -209,6 +244,7 @@ namespace Vintagestory.GameContent
             float prevRotateX = rotateX;
             float prevRotateY = rotateY;
             float prevRotateZ = rotateZ;
+            ushort prevWrenchRotation = wrenchRotation;
 
             float prevOffsetX = offsetX;
             float prevOffsetY = offsetY;
@@ -222,6 +258,9 @@ namespace Vintagestory.GameContent
             rotateX = tree.GetFloat("rotateX");
             rotateY = tree.GetFloat("meshAngle");
             rotateZ = tree.GetFloat("rotateZ");
+
+            wrenchRotation = getWrenchRotation(tree);
+
             overrideTextureCode = tree.GetString("overrideTextureCode");
             Collected = tree.GetBool("collected");
             repairState = tree.GetFloat("repairState");
@@ -230,7 +269,10 @@ namespace Vintagestory.GameContent
             offsetY = tree.GetFloat("offsetY");
             offsetZ = tree.GetFloat("offsetZ");
 
-            if (worldAccessForResolve.Side == EnumAppSide.Client && Api != null && (mesh == null || prevType != Type || prevOverrideTextureCode != overrideTextureCode || rotateX != prevRotateX || rotateY != prevRotateY || rotateZ != prevRotateZ || offsetX != prevOffsetX || offsetY != prevOffsetY || offsetZ != prevOffsetZ))
+            if (worldAccessForResolve.Side == EnumAppSide.Client && Api != null &&
+                (mesh == null || prevType != Type || prevOverrideTextureCode != overrideTextureCode ||
+                 rotateX != prevRotateX || rotateY != prevRotateY || rotateZ != prevRotateZ || wrenchRotation != prevWrenchRotation ||
+                 offsetX != prevOffsetX || offsetY != prevOffsetY || offsetZ != prevOffsetZ))
             {
                 MaybeInitialiseMesh_OnMainThread();
                 relight(prevType);
@@ -263,9 +305,12 @@ namespace Vintagestory.GameContent
             tree.SetBool("collected", Collected);
             tree.SetFloat("repairState", repairState);
 
-            tree.SetFloat("offsetX", offsetX);
-            tree.SetFloat("offsetY", offsetY);
-            tree.SetFloat("offsetZ", offsetZ);
+            if (offsetX != 0) tree.SetFloat("offsetX", offsetX);
+            if (offsetY != 0) tree.SetFloat("offsetY", offsetY);
+            if (offsetZ != 0) tree.SetFloat("offsetZ", offsetZ);
+
+
+            tree.SetInt("wrenchRotation", wrenchRotation);
 
             if (overrideTextureCode!=null) tree.SetString("overrideTextureCode", overrideTextureCode);
             base.ToTreeAttributes(tree);
@@ -327,23 +372,49 @@ namespace Vintagestory.GameContent
             return !isInCache;
         }
 
+        private static ushort getWrenchRotation(ITreeAttribute tree)
+        {
+            return (ushort)(tree.GetInt("wrenchRotation", LegacyRotation) & (RotationMask | LegacyRotation));
+        }
+
         public void OnTransformed(IWorldAccessor worldAccessor, ITreeAttribute tree, int degreeRotation, Dictionary<int, AssetLocation> oldBlockIdMapping, Dictionary<int, AssetLocation> oldItemIdMapping, EnumAxis? flipAxis)
         {
+            wrenchRotation = getWrenchRotation(tree);
+
             float thetaX = tree.GetFloat("rotateX");
             float thetaY = tree.GetFloat("meshAngle");
             float thetaZ = tree.GetFloat("rotateZ");
-            var cprops = clutterBlock?.GetTypeProps(Type, null, this);
-            if (cprops != null) thetaY += cprops.Rotation.Y * GameMath.DEG2RAD;
+            if (thetaX == 0 && wrenchRotateX == 0 && wrenchRotateZ == 0)
+            {
+                thetaY = GameMath.Mod(thetaY + wrenchRotateY - degreeRotation * GameMath.DEG2RAD, GameMath.TWOPI);
+            }
+            else
+            {
+                // Legacy meshes include the type's Y rotation in their placement angles
+                float typeAngle = 0;
+                if ((wrenchRotation & LegacyRotation) != 0)
+                {
+                    var block = clutterBlock ?? Block as BlockShapeFromAttributes;
+                    var cprops = block?.GetTypeProps(tree.GetString("type", Type), null, this);
+                    if (cprops != null) typeAngle = cprops.Rotation.Y * GameMath.DEG2RAD;
+                }
 
-            Span<float> m = stackalloc float [12];    // We don't need the full 16 length matrix, as none of these three methods uses m[12]-m[15]
-            m[0] = 1;
-            m[5] = 1;
-            m[10] = 1;
-            Mat4f.RotateY(m, -degreeRotation * GameMath.DEG2RAD);   // apply the new rotation
-            Mat4f.RotateByXYZ(m, thetaX, thetaY, thetaZ);
-            Mat4f.ExtractEulerAngles(m, ref thetaX, ref thetaY, ref thetaZ);  // extract the new angles
+                Span<float> m = stackalloc float[16];
+                Mat4f.NewIdentity(m);
+                Mat4f.RotateY(m, -degreeRotation * GameMath.DEG2RAD);
+                Mat4f.RotateByXYZ(m, wrenchRotateX, wrenchRotateY, wrenchRotateZ);
+                Mat4f.RotateByXYZ(m, thetaX, thetaY + typeAngle, thetaZ);
 
-            if (cprops != null) thetaY -= cprops.Rotation.Y * GameMath.DEG2RAD;
+                Mat4f.ExtractEulerAngles(m, ref thetaX, ref thetaY, ref thetaZ);
+                thetaY -= typeAngle;
+            }
+
+            if (WrenchSteps != 0)
+            {
+                wrenchRotation = 0;
+                tree.SetInt("wrenchRotation", 0);
+            }
+
             tree.SetFloat("rotateX", thetaX);
             tree.SetFloat("meshAngle", thetaY);
             tree.SetFloat("rotateZ", thetaZ);
@@ -384,19 +455,22 @@ namespace Vintagestory.GameContent
 
         public void Rotate(EntityAgent byEntity, BlockSelection blockSel, int dir)
         {
-            float deg22dot5rad = GameMath.PIHALF / 4;
-
-            if (blockSel.Face.Axis == EnumAxis.X)
+            int delta = blockSel.Face.Negative ? -dir : dir;
+            if ((wrenchRotation & LegacyRotation) != 0)
             {
-                rotateX += deg22dot5rad * dir * (blockSel.Face.Negative ? -1 : 1);
+                float angle = WrenchStep * delta;
+                switch (blockSel.Face.Axis)
+                {
+                    case EnumAxis.X: rotateX += angle; break;
+                    case EnumAxis.Y: rotateY += angle; break;
+                    case EnumAxis.Z: rotateZ += angle; break;
+                }
             }
-            if (blockSel.Face.Axis == EnumAxis.Y)
+            else
             {
-                rotateY += deg22dot5rad * dir * (blockSel.Face.Negative ? -1 : 1);
-            }
-            if (blockSel.Face.Axis == EnumAxis.Z)
-            {
-                rotateZ += deg22dot5rad * dir * (blockSel.Face.Negative ? -1 : 1);
+                int shift = 4 * (int)blockSel.Face.Axis;
+                int steps = ((wrenchRotation >> shift) + delta) & 15;
+                wrenchRotation = (ushort)((wrenchRotation & ~(15 << shift)) | (steps << shift));
             }
 
             loadMesh();

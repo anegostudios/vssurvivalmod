@@ -18,12 +18,14 @@ namespace Vintagestory.GameContent.Mechanics
     public class BEPulverizer : BlockEntityDisplay, IRotatable
     {
         // The fitted parts are kept in hidden slots after the two input slots.
-        const int leftCapSlot = 2;
+        const int leftCapSlot = InventoryPulverizer.InputSlotCount;
         const int rightCapSlot = 3;
         const int toggleSlot = 4;
         const int leftPounderSlot = 5;
         const int rightPounderSlot = 6;
         const int slotCount = rightPounderSlot + 1;
+        const int strokesPerItem = 5;
+        public const float BedHeight = 4 / 16f;
         static readonly AssetLocation legacyToggleCode = new("pulverizertoggle-oak");
         static readonly AssetLocation legacyPounderCode = new("pounder-oak");
 
@@ -35,15 +37,16 @@ namespace Vintagestory.GameContent.Mechanics
         public override InventoryBase Inventory => inv;
         public override string InventoryClassName => "pulverizer";
 
-        float rotateY = 0f;
         InventoryPulverizer inv;
+        readonly float[] crushProgress = new float[InventoryPulverizer.InputSlotCount];
 
         internal Matrixf mat = new Matrixf();
 
         BEBehaviorMPPulverizer pvBh;
         bool legacyPartsMigrated;
 
-        public ItemStack ToggleStack => inv[toggleSlot].Itemstack;
+        public ItemSlot ToggleSlot => inv[toggleSlot];
+        public ItemStack ToggleStack => ToggleSlot.Itemstack;
         public ItemStack LeftPounderStack => inv[leftPounderSlot].Itemstack;
         public ItemStack RightPounderStack => inv[rightPounderSlot].Itemstack;
         public ItemStack LeftCapStack => inv[leftCapSlot].Itemstack;
@@ -59,7 +62,7 @@ namespace Vintagestory.GameContent.Mechanics
 
         public bool CanCrush(bool right) => ToggleStack != null && (right ? RightPounderStack != null && RightCapStack != null : LeftPounderStack != null && LeftCapStack != null);
 
-        public override int DisplayedItems => 2;
+        public override int DisplayedItems => InventoryPulverizer.InputSlotCount;
 
         public BEPulverizer()
         {
@@ -67,9 +70,23 @@ namespace Vintagestory.GameContent.Mechanics
             inv.SlotModified += Inv_SlotModified;
         }
 
-        private void Inv_SlotModified(int t1)
+        public override void OnBlockBroken(IPlayer byPlayer = null)
         {
-            UpdateCaps();   // called on both server-side and client-side
+            // Dropping the inventory would rebuild the colliders for each removed part.
+            inv.SlotModified -= Inv_SlotModified;
+            base.OnBlockBroken(byPlayer);
+        }
+
+        private void Inv_SlotModified(int slotId)
+        {
+            if (slotId < crushProgress.Length)
+            {
+                crushProgress[slotId] = 0;
+            }
+            else
+            {
+                updateParts();
+            }
 
             if (Api is ICoreClientAPI)
             {
@@ -84,68 +101,27 @@ namespace Vintagestory.GameContent.Mechanics
             Facing = BlockFacing.FromCode(Block.Variant["side"]);
             if (Facing == null) Facing = BlockFacing.NORTH;
 
-            switch (Facing.Index)
-            {
-                case 0:
-                    rotateY = 180;
-                    break;
-                case 1:
-                    rotateY = 90;
-                    break;
-                case 3:
-                    rotateY = 270;
-                    break;
-                default:
-                    break;
-            }
-
             mat.Translate(0.5f, 0.5f, 0.5f);
-            mat.RotateYDeg(rotateY);
+            mat.RotateYDeg(((BlockPulverizer)Block).FrameRotationY);
             mat.Translate(-0.5f, -0.5f, -0.5f);
 
             base.Initialize(api);
 
             inv.LateInitialize(InventoryClassName + "-" + Pos, api);
 
-            if (api.World.Side == EnumAppSide.Server)
-            {
-                RegisterGameTickListener(OnServerTick, 200);
-            }
-
             pvBh = GetBehavior<BEBehaviorMPPulverizer>();
-            UpdateCaps();
+            updateParts();
         }
 
-        float accumLeft;
-        float accumRight;
-
-        private void OnServerTick(float dt)
+        public void OnPounderImpact(bool right, float stroke)
         {
-            if (ToggleStack == null) return;
+            int slot = right ? 0 : 1;
+            if (Api.Side != EnumAppSide.Server || inv[slot].Empty || !CanCrush(right)) return;
 
-            float nwspeed = Math.Abs(pvBh.CurrentSpeed) * 3f;
-
-            // Slot 0 is crushed by the right pounder and slot 1 by the left one.
-            if (CanCrush(true) && !inv[0].Empty)
+            crushProgress[slot] += stroke;
+            if (crushProgress[slot] >= strokesPerItem)
             {
-                accumLeft += dt * nwspeed;
-
-                if (accumLeft > 5)
-                {
-                    accumLeft = 0;
-                    Crush(0, CapMetalTierR, -4 / 16d);
-                }
-            }
-
-            if (CanCrush(false) && !inv[1].Empty)
-            {
-                accumRight += dt * nwspeed;
-
-                if (accumRight > 5)
-                {
-                    accumRight = 0;
-                    Crush(1, CapMetalTierL, 4 / 16d);
-                }
+                Crush(slot, right ? CapMetalTierR : CapMetalTierL, right ? -4 / 16d : 4 / 16d);
             }
         }
 
@@ -187,6 +163,7 @@ namespace Vintagestory.GameContent.Mechanics
 
             ICoreClientAPI capi = Api as ICoreClientAPI;
             BlockPulverizer pulverizerBlock = (BlockPulverizer)Block;
+            float rotateY = pulverizerBlock.FrameRotationY;
             ItemStack frameStack = pvBh.GetPlacedStack();
             string materialKey = pulverizerBlock.GetMaterialKey(frameStack);
 
@@ -338,6 +315,12 @@ namespace Vintagestory.GameContent.Mechanics
         }
 
 
+        void updateParts()
+        {
+            UpdateCaps();
+            pvBh?.RefreshParts();
+        }
+
         public void UpdateCaps()
         {
             string metalL = getCapMetal(inv[leftCapSlot]);
@@ -373,7 +356,7 @@ namespace Vintagestory.GameContent.Mechanics
 
                 Matrixf mat = new Matrixf().Set(this.mat.Values);
 
-                mat.Translate(x - 0.5f, 4 / 16f, -4.5f / 16f);
+                mat.Translate(x - 0.5f, BedHeight, -4.5f / 16f);
                 mat.Translate(0.5f, 0, 0.5f);
                 mat.Scale(0.6f, 0.6f, 0.6f);
                 mat.Translate(-0.5f, 0, -0.5f);
@@ -393,8 +376,8 @@ namespace Vintagestory.GameContent.Mechanics
             legacyPartsMigrated = tree.HasAttribute("hasAxle");
             if (legacyPartsMigrated) migrateLegacyParts(tree, worldAccessForResolve);
 
-            // A synced inventory raises no slot modified event, so the caps are refreshed here.
-            if (Api != null) UpdateCaps();
+            // A synced inventory raises no slot modified event.
+            if (Api != null) updateParts();
 
             // Do this last!!!
             RedrawAfterReceivingTreeAttributes(worldAccessForResolve);     // Redraw on client after we have completed receiving the update from server
@@ -447,7 +430,7 @@ namespace Vintagestory.GameContent.Mechanics
             }
             legacyPartsMigrated = false;
 
-            if (Api != null) UpdateCaps();
+            if (Api != null) updateParts();
         }
 
         public void OnTransformed(IWorldAccessor worldAccessor, ITreeAttribute tree, int degreeRotation, Dictionary<int, AssetLocation> oldBlockIdMapping, Dictionary<int, AssetLocation> oldItemIdMapping, EnumAxis? flipAxis)
@@ -456,6 +439,8 @@ namespace Vintagestory.GameContent.Mechanics
 
             bool legacyParts = tree.HasAttribute("hasAxle");
             if (legacyParts) swapAttributes(tree, "hasLPounder", "hasRPounder");
+            swapAttributes(tree, "leftPounderHeight", "rightPounderHeight");
+            swapAttributes(tree, "leftPounderVelocity", "rightPounderVelocity");
 
             ITreeAttribute slots = tree.GetTreeAttribute("inventory")?.GetTreeAttribute("slots");
             if (slots == null) return;
@@ -497,7 +482,7 @@ namespace Vintagestory.GameContent.Mechanics
 
     public class InventoryPulverizer : InventoryDisplayed
     {
-        const int inputSlotCount = 2;
+        public const int InputSlotCount = 2;
 
         public InventoryPulverizer(BlockEntity be, int size) : base(be, size, "pulverizer-0", null)
         {
@@ -507,7 +492,7 @@ namespace Vintagestory.GameContent.Mechanics
 
         public override float GetSuitability(ItemSlot sourceSlot, ItemSlot targetSlot, bool isMerge)
         {
-            if (GetSlotId(targetSlot) >= inputSlotCount) return 0;  // Hoppers and chutes may only fill the input slots
+            if (GetSlotId(targetSlot) >= InputSlotCount) return 0;  // Hoppers and chutes may only fill the input slots
             return base.GetSuitability(sourceSlot, targetSlot, isMerge);
         }
 
@@ -515,7 +500,7 @@ namespace Vintagestory.GameContent.Mechanics
         {
             ItemSlot slot = base.GetAutoPushIntoSlot(atBlockFace, fromSlot);
             int slotId = GetSlotId(slot);
-            return slotId >= 0 && slotId < inputSlotCount ? slot : null;
+            return slotId >= 0 && slotId < InputSlotCount ? slot : null;
         }
     }
 

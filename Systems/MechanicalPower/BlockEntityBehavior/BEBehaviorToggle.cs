@@ -11,7 +11,7 @@ using Vintagestory.API.Util;
 
 namespace Vintagestory.GameContent.Mechanics
 {
-    public class BEBehaviorMPToggle : BEBehaviorMPBase
+    public class BEBehaviorMPToggle : BEBehaviorMPBase, IRenderer
     {
         protected readonly BlockFacing[] orients = new BlockFacing[2];
 
@@ -22,6 +22,15 @@ namespace Vintagestory.GameContent.Mechanics
         AssetLocation toggleStandLoc;
         ItemStack toggleStack;
         bool legacyToggleMigrated;
+        MechanicalCollisionGeometry collisionGeometry;
+        CollectibleObject colliderPart;
+        readonly MechanicalPartCollider collider = new();
+        float hammerInertia;
+        Cuboidd[] envelope = [];
+        bool colliderReversed;
+        readonly double[] poseQuaternion = new double[4];
+        readonly BlockPos[] ignoredTerrain = new BlockPos[5];
+        readonly long[] ignoredColliders = new long[6];
 
         static readonly AssetLocation legacyToggleCode = new("helvehammertoggle");
 
@@ -66,13 +75,73 @@ namespace Vintagestory.GameContent.Mechanics
                     sides[1] = Position.AddCopy(BlockFacing.SOUTH);
                     break;
             }
+            ignoredTerrain[3] = Position.Copy();
+            ignoredTerrain[4] = Position.Copy();
+            if (capi != null) capi.Event.RegisterRenderer(this, EnumRenderStage.Before, "togglephysics");
+            refreshCollider();
         }
 
         public bool HasToggle => toggleStack?.Collectible != null;
 
+        public ItemStack ToggleStack => toggleStack;
+        public long ColliderId => collider.Id;
+        public long EnvelopeId => collider.EnvelopeId;
+        public override bool RequiresNetworkTick => true;
+
+        public void GetToggleRotation(double phase, out float rotX, out float rotY, out float rotZ)
+        {
+            float angle = (float)GameMath.Mod(phase, Math.Tau);
+            rotX = angle * AxisSign[0];
+            rotY = angle * AxisSign[1];
+            rotZ = angle * AxisSign[2];
+            if (AxisSign[0] == 0 ^ IsRotationReversed())
+            {
+                rotY = GameMath.PI;
+                rotZ = -rotZ;
+            }
+        }
+
+        public ColliderTransform GetToggleTransform(double phase, bool worldPosition = true)
+        {
+            GetToggleRotation(phase, out float rotX, out float rotY, out float rotZ);
+            poseQuaternion[0] = poseQuaternion[1] = poseQuaternion[2] = 0;
+            poseQuaternion[3] = 1;
+            Quaterniond.RotateX(poseQuaternion, poseQuaternion, rotX);
+            Quaterniond.RotateY(poseQuaternion, poseQuaternion, rotY);
+            Quaterniond.RotateZ(poseQuaternion, poseQuaternion, rotZ);
+            Quaterniond.RotateX(poseQuaternion, poseQuaternion, Block.Shape.rotateX * GameMath.DEG2RAD_DOUBLE);
+            Quaterniond.RotateY(poseQuaternion, poseQuaternion, Block.Shape.rotateY * GameMath.DEG2RAD_DOUBLE);
+            Quaterniond.RotateZ(poseQuaternion, poseQuaternion, Block.Shape.rotateZ * GameMath.DEG2RAD_DOUBLE);
+            ColliderTransform rotation = new(0, 0, 0, poseQuaternion[0], poseQuaternion[1], poseQuaternion[2], poseQuaternion[3]);
+            rotation.TransformPoint(0.5, 0.5, 0.5, out double x, out double y, out double z);
+            return new ColliderTransform(0.5 - x + (worldPosition ? Position.X : 0), 0.5 - y + (worldPosition ? Position.Y : 0), 0.5 - z + (worldPosition ? Position.Z : 0), rotation.QuaternionX, rotation.QuaternionY, rotation.QuaternionZ, rotation.QuaternionW);
+        }
+
+        public override double GetNetworkMoveLimit(double fromAngle, double toAngle, float dt)
+        {
+            refreshCollider();
+            BEHelveHammer first = getHammer(sides[0]);
+            BEHelveHammer second = getHammer(sides[1]);
+            if (!isClear(envelope, first, second)) return 0;
+            if (first?.CanMoveHammer(this) == false || second?.CanMoveHammer(this) == false) return 0;
+            return 1;
+        }
+
+        public override void OnNetworkTick(double fromAngle, double toAngle, float dt)
+        {
+            refreshCollider();
+            foreach (BlockPos pos in sides)
+            {
+                (Api.World.BlockAccessor.GetBlockEntity(pos) as BEHelveHammer)?.AdvanceHammer(this, fromAngle, toAngle, dt);
+            }
+            if (Api.Side == EnumAppSide.Server) updateCollider(dt);
+        }
+
         public ItemStack GetToggleStack() => HasToggle ? toggleStack.Clone() : null;
 
         public override string GetShaftMaterial(BlockFacing face) => ((BlockToggle)Block).IsOrientedTo(face) ? BlockMPBase.GetShaftMaterial(toggleStack) : null;
+
+        public override EnumMechanicalPowerConnectorFlags ConnectorFlags => BlockMPBase.GetConnectorFlags(toggleStack) ?? base.ConnectorFlags;
 
         public bool TryInsertToggle(IPlayer byPlayer)
         {
@@ -81,6 +150,11 @@ namespace Vintagestory.GameContent.Mechanics
             if (!BlockMPBase.FitsShaftsAlong(Api.World, Position, orients[0], BlockMPBase.GetShaftMaterial(slot.Itemstack)))
             {
                 capi?.TriggerIngameError(this, "shaftmaterial", Lang.Get("placefailure-shaftmaterial"));
+                return false;
+            }
+            if (!CanFitToggle(slot.Itemstack))
+            {
+                capi?.TriggerIngameError(this, "obstructed", Lang.Get("ingameerror-helvehammer-obstructed"));
                 return false;
             }
 
@@ -94,6 +168,7 @@ namespace Vintagestory.GameContent.Mechanics
 
             Api.World.PlaySoundAt(Block.Sounds.Place, Position, -0.25, byPlayer);
             updateShape(Api.World);
+            refreshCollider();
             Blockentity.MarkDirty(true);
 
             if (Api.Side == EnumAppSide.Server)
@@ -143,6 +218,7 @@ namespace Vintagestory.GameContent.Mechanics
             }
 
             base.FromTreeAttributes(tree, worldAccessForResolve);
+            if (Api != null && sides[0] != null) refreshCollider();
         }
 
         public override void ToTreeAttributes(ITreeAttribute tree)
@@ -180,42 +256,130 @@ namespace Vintagestory.GameContent.Mechanics
             return sides[0] == pos || sides[1] == pos;
         }
 
-        public override float GetResistance()
+        public override float GetMaxTorque(BlockFacing gearFace)
         {
-            bool hasHammer = false;
-            BEHelveHammer behh = Api.World.BlockAccessor.GetBlockEntity(sides[0]) as BEHelveHammer;
-            if (behh != null && behh.HammerStack != null)
-            {
-                hasHammer = true;
-            }
-            else
-            {
-                behh = Api.World.BlockAccessor.GetBlockEntity(sides[1]) as BEHelveHammer;
-                if (behh != null && behh.HammerStack != null)
-                {
-                    hasHammer = true;
-                }
-            }
-
-            //Exponentially increase hammer resistance if the network is turning faster - should almost always prevent helvehammering at crazy speeds;
-            //float speed = this.network == null ? 0f : Math.Abs(this.network.Speed * this.GearedRatio);
-            //float speedLimiter = 5f * (float) Math.Exp(speed * 2.8 - 5.0);
-            // tyron 5dec 2025: disabled. Causes the mechanical network speed to oscillate heavily
-            return hasHammer ? 0.125f /*+ speedLimiter*/ : 0.0005f;
+            if (gearFace != null || !HasToggle) return 0;
+            return toggleStack.Collectible.GetCollectibleBehavior<CollectibleBehaviorMechanicalMaterial>(true)?.GetMaxTorque(toggleStack) ?? 0;
         }
 
-        public override void JoinNetwork(MechanicalNetwork network)
+        public override void BreakFromOverload(BlockFacing gearFace)
         {
-            base.JoinNetwork(network);
+            if (!HasToggle) return;
+            ItemStack dropped = toggleStack;
+            toggleStack = null;
+            manager.OnNodeRemoved(this);
+            updateShape(Api.World);
+            refreshCollider();
+            Blockentity.MarkDirty(true);
+            Api.World.SpawnItemEntity(dropped, Position.ToVec3d().Add(0.5, 0.5, 0.5));
+        }
 
-            //Speed limit when joining a toggle to an existing network: this is to prevent crazy bursts of Helvehammer speed on first connection if the network was spinning fast (with low resistances)
-            // (if the network has enough torque to drive faster than this - which is going to be uncommon - then the network speed can increase after the toggle is joined to the network)
-            float speed = Math.Abs(CurrentSpeed) * 1.6f;
-            if (speed > 1f)
+        public override float GetResistance() => 0.0005f;
+
+        public override float GetTorque(long tick, float speed, out float resistance)
+        {
+            float torque = base.GetTorque(tick, speed, out resistance);
+            hammerInertia = 0;
+            foreach (BlockPos pos in sides)
             {
-                network.Speed /= speed;
-                network.clientSpeed /= speed;
+                BEHelveHammer hammer = getHammer(pos);
+                if (hammer == null) continue;
+                resistance += hammer.GetHammerResistance(this, speed, out float inertia);
+                hammerInertia += inertia;
             }
+            return torque;
+        }
+
+        public override float GetRotationalInertia() => base.GetRotationalInertia() + hammerInertia;
+
+        public Cuboidf[] GetToggleSelectionBoxes(Cuboidf[] baseBoxes) => collisionGeometry?.GetSelectionBoxes(GetToggleTransform(AngleRad, false), baseBoxes) ?? baseBoxes;
+
+        public bool CanFitToggle(ItemStack stack)
+        {
+            MechanicalCollisionGeometry geometry = MechanicalCollisionGeometry.Get(Api, stack);
+            if (geometry == null) return true;
+            BEHelveHammer first = getHammer(sides[0]);
+            BEHelveHammer second = getHammer(sides[1]);
+            return isClear(createEnvelope(geometry), first, second)
+                && first?.CanFitToggle(this, stack) != false
+                && second?.CanFitToggle(this, stack) != false;
+        }
+
+        Cuboidd[] createEnvelope(MechanicalCollisionGeometry geometry)
+        {
+            return geometry.GetRotationEnvelope(phase => GetToggleTransform(phase, false), 0, Math.Tau, new Vec3d(0.5, 0.5, 0.5));
+        }
+
+        BEHelveHammer getHammer(BlockPos pos)
+        {
+            BEHelveHammer hammer = Api.World.BlockAccessor.GetBlockEntity(pos) as BEHelveHammer;
+            return hammer?.IsDrivenBy(this) == true ? hammer : null;
+        }
+
+        bool isClear(Cuboidd[] boxes, BEHelveHammer first, BEHelveHammer second)
+        {
+            ignoredTerrain[0] = Position;
+            ignoredTerrain[1] = first?.Pos ?? Position;
+            ignoredTerrain[2] = second?.Pos ?? Position;
+            for (int i = 0; i < orients.Length; i++)
+            {
+                BlockPos pos = ignoredTerrain[i + 3].Set(Position).Add(orients[i]);
+                BlockMPBase block = Api.World.BlockAccessor.GetBlock(pos) as BlockMPBase;
+                if (block == null || !HasCompatibleConnector(block) || !block.HasMechPowerConnectorAt(Api.World, pos, orients[i].Opposite, Block as BlockMPBase)) pos.Set(Position);
+            }
+            ignoredColliders[0] = ColliderId;
+            ignoredColliders[1] = EnvelopeId;
+            ignoredColliders[2] = first?.ColliderId ?? 0;
+            ignoredColliders[3] = first?.EnvelopeId ?? 0;
+            ignoredColliders[4] = second?.ColliderId ?? 0;
+            ignoredColliders[5] = second?.EnvelopeId ?? 0;
+            return MechanicalCollisionGeometry.IsClear(Api, boxes, Position, ignoredTerrain, ignoredColliders);
+        }
+
+        void refreshCollider()
+        {
+            bool reversed = IsRotationReversed();
+            if (colliderPart == toggleStack?.Collectible && colliderReversed == reversed) return;
+            collider.Unregister(Api);
+            colliderPart = toggleStack?.Collectible;
+            colliderReversed = reversed;
+            collisionGeometry = MechanicalCollisionGeometry.Get(Api, toggleStack);
+            envelope = collisionGeometry == null ? [] : createEnvelope(collisionGeometry);
+            collider.RegisterEnvelope(Api, Position, envelope);
+            updateCollider(0);
+        }
+
+        void updateCollider(float dt)
+        {
+            if (collisionGeometry == null) return;
+            collider.Update(Api, Position, collisionGeometry.Boxes, GetToggleTransform(AngleRad), Block.SelectionBoxes?.Length ?? 0, dt);
+        }
+
+        public double RenderOrder => 0.002;
+        public int RenderRange => 9999;
+
+        public void OnRenderFrame(float deltaTime, EnumRenderStage stage)
+        {
+            if (capi.IsGamePaused) return;
+            updateCollider(deltaTime);
+        }
+
+        public void Dispose()
+        {
+            capi?.Event.UnregisterRenderer(this, EnumRenderStage.Before);
+            collider.Unregister(Api);
+        }
+
+        public override void OnBlockRemoved()
+        {
+            Dispose();
+            base.OnBlockRemoved();
+        }
+
+        public override void OnBlockUnloaded()
+        {
+            Dispose();
+            base.OnBlockUnloaded();
         }
 
         public bool IsAttachedToBlock()

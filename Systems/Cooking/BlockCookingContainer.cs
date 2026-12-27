@@ -238,23 +238,22 @@ namespace Vintagestory.GameContent
 
             ItemStack[] stacks = GetCookingStacks(cookingSlotsProvider);
 
-            CookingRecipe? recipe = GetMatchingCookingRecipe(world, stacks, out int quantity);
+            CookingRecipe? recipe = GetMatchingCookingRecipe(world, stacks, out int servings);
 
             if (recipe != null)
             {
                 string message;
-                string? outputName = recipe.GetOutputName(world, stacks);
+                string? outputName = recipe.CooksInto == null ? recipe.GetOutputName(world, stacks) : recipe.CooksInto.ResolvedItemstack?.GetName();
+                if (servings == -1) return Lang.Get("mealcreation-recipeerror", outputName?.ToLower() ?? Lang.Get("unknown"));
+
+                int quantity = servings * (recipe.CooksInto?.Quantity ?? 1);
+                if (servings > MaxServingSize) return Lang.Get("mealcreation-toomuch", inputSlot.GetStackName(), quantity, outputName?.ToLower() ?? Lang.Get("unknown"));
 
                 if (recipe.CooksInto != null)
                 {
                     ItemStack outStack = recipe.CooksInto.ResolvedItemstack;
 
                     message = "mealcreation-nonfood";
-                    outputName = outStack?.GetName();
-
-                    if (quantity == -1) return Lang.Get("mealcreation-recipeerror", outputName?.ToLower() ?? Lang.Get("unknown"));
-                    quantity *= recipe.CooksInto.Quantity;
-
                     var props = BlockLiquidContainerBase.GetContainableProps(outStack);
                     if (props != null)
                     {
@@ -278,8 +277,6 @@ namespace Vintagestory.GameContent
                     message = quantity == 1 ? "mealcreation-makesingular" : "mealcreation-makeplural";
                     // We need to use language plural format instead, here and all similar code!
                 }
-                if (quantity == -1) return Lang.Get("mealcreation-recipeerror", outputName?.ToLower() ?? Lang.Get("unknown"));
-                else if (quantity > MaxServingSize) return Lang.Get("mealcreation-toomuch", inputSlot.GetStackName(), quantity, outputName?.ToLower() ?? Lang.Get("unknown"));
                 return Lang.Get(message, quantity, outputName?.ToLower() ?? Lang.Get("unknown"));
             }
 

@@ -499,11 +499,17 @@ namespace Vintagestory.GameContent
             return interactions.Append(base.GetHeldInteractionHelp(inSlot));
         }
 
-        public override void GetHeldItemInfo(ItemSlot inSlot, StringBuilder dsc, IWorldAccessor world, bool withDebugInfo)
+        public override string GetHeldItemName(ItemStack itemStack)
         {
-            base.GetHeldItemInfo(inSlot, dsc, world, withDebugInfo);
-            string panType = GetPanType(inSlot.Itemstack);
-            if (panType != null) dsc.AppendLine(Lang.Get("Material: {0}", Lang.Get("material-" + panType)));
+            string panType = GetPanType(itemStack);
+
+            if (panType != null)
+            {
+                return Lang.GetMatchingIfExists($"{Code.Domain}:block-{Code.Path}-{panType}")
+                    ?? base.GetHeldItemName(itemStack);
+            }
+
+            return base.GetHeldItemName(itemStack);
         }
 
         public MeshData GenMesh(ItemSlot slot, ITextureAtlasAPI targetAtlas, BlockPos atBlockPos)

@@ -84,6 +84,18 @@ namespace Vintagestory.GameContent.Mechanics
         ItemStack placedStack;
         Dictionary<string, Vec2f> materialUvOffsets;
 
+        const string heatAttribute = "mechanicalHeat";
+        const string fireFuelAttribute = "mechanicalFireFuel";
+        const float heatWarning = 0.5f;
+        const float heatReferenceTemperature = 500;
+        const float smokeTemperature = 130;
+        const float heavySmokeTemperature = 300;
+        const float cooldownSpeed = 150;
+        BEBehaviorBurning burning;
+        ILoadedSound fireSound;
+        float unplacedHeat;
+        bool heatChanged;
+
         SoundAttributes? turnSound;
         float turnSoundChanceMultiplier = 1 / 3f;
 
@@ -128,7 +140,15 @@ namespace Vintagestory.GameContent.Mechanics
         LinkageAngleTransform angleTransform;
         public float GearedRatio { get { return gearedRatio; } set { gearedRatio = value;} }
         public LinkageAngleTransform AngleTransform => angleTransform;
-        public float OverheatValue { get; set; }
+        public float OverheatValue
+        {
+            get => placedStack == null ? unplacedHeat : GetHeat(placedStack);
+            set
+            {
+                if (placedStack == null) unplacedHeat = value;
+                else setHeat(placedStack, value);
+            }
+        }
         public virtual float GetGearedRatio(BlockFacing face) { return gearedRatio; }
 
         protected double lastKnownAngleRad = 0;
@@ -143,7 +163,45 @@ namespace Vintagestory.GameContent.Mechanics
             }
         }
 
-        double UnwrappedAngleRad => IsRotationReversed() ? -UnreversedAngleRad : UnreversedAngleRad;
+        protected double UnwrappedAngleRad => network == null ? lastKnownAngleRad : GetShaftAngle(network.TotalAngleRad);
+
+        protected void SetRotorAxis(EnumAxis axis)
+        {
+            Vec3i normal = MechanicalRotor.GetRotationAxis(axis).Normali;
+            AxisSign = [normal.X, normal.Y, normal.Z];
+        }
+
+        public double GetShaftAngle(double networkAngle)
+        {
+            bool reversed = IsRotationReversed();
+            if (angleTransform != null) return angleTransform.GetAngle(networkAngle, gearedRatio, reversed);
+            return networkAngle * (reversed ? -gearedRatio : gearedRatio);
+        }
+
+        /// <summary>
+        /// Evaluated when joining a network. Must remain constant while joined.
+        /// </summary>
+        public virtual bool RequiresNetworkTick => false;
+
+        // Missing chunks pause motion without applying a contact load.
+        public virtual bool IsMotionLoaded => true;
+
+        /// <summary>
+        /// Returns the proposed motion of this collider on the same network. Use the sweep only during this query!
+        /// </summary>
+        public virtual MechanicalRotationSweep GetRotationSweep(long colliderId, double fromAngle, double toAngle) => null;
+
+        /// <summary>
+        /// Returns the allowed fraction of the angles interval and elapsed time without advancing device state.
+        /// </summary>
+        public virtual double GetNetworkMoveLimit(double fromAngle, double toAngle, float dt) => 1;
+
+        /// <summary>
+        /// Advances device state over accepted network angles, including if its stationary ticks on either side.
+        /// </summary>
+        public virtual void OnNetworkTick(double fromAngle, double toAngle, float dt)
+        {
+        }
 
         public float EffectiveGearedRatio => gearedRatio * (angleTransform?.GetSpeedFactor(network?.TotalAngleRad ?? 0) ?? 1);
         public float CurrentSpeed => network?.Speed * EffectiveGearedRatio ?? 0;
@@ -155,11 +213,9 @@ namespace Vintagestory.GameContent.Mechanics
         {
             get
             {
-                if (network == null) return IsRotationReversed() ? -lastKnownAngleRad : lastKnownAngleRad;
-                if (angleTransform == null) return network.TotalAngleRad * gearedRatio;
-
-                double solvedAngle = angleTransform.GetAngle(network.TotalAngleRad, gearedRatio, IsRotationReversed());
-                return IsRotationReversed() ? -solvedAngle : solvedAngle;
+                if (network != null && angleTransform == null) return network.TotalAngleRad * gearedRatio;
+                double angle = UnwrappedAngleRad;
+                return IsRotationReversed() ? -angle : angle;
             }
         }
 
@@ -214,6 +270,8 @@ namespace Vintagestory.GameContent.Mechanics
             AxisSign = new int[3] { 0, 0, 1 };
             SetOrientations();
 
+            initializeHeat();
+
             if (api.Side == EnumAppSide.Server && OutFacingForNetworkDiscovery != null)
             {
                 CreateJoinAndDiscoverNetwork(OutFacingForNetworkDiscovery);
@@ -231,6 +289,230 @@ namespace Vintagestory.GameContent.Mechanics
             spitch.avg += speed;
             sound.Pitch = spitch;
             Api.World.PlaySoundAt(sound, Position, 0);
+        }
+
+        void initializeHeat()
+        {
+            if (placedStack == null && (Block as BlockMPBase)?.HeatCapacity > 0)
+            {
+                placedStack = new ItemStack(Block);
+                if (unplacedHeat > 0) setHeat(placedStack, unplacedHeat);
+            }
+
+            burning = Blockentity.GetBehavior<BEBehaviorBurning>();
+            if (burning != null)
+            {
+                burning.ShouldBurn = () => GetFireFuel() != null && !isSmothered();
+                burning.OnFireStarted = onFireStarted;
+                burning.OnFireDeath = onFireDeath;
+                burning.OnFireTick = onFireTick;
+                restoreHeatFuel();
+                if (burning.IsBurning) onFireStarted();
+            }
+
+            if (burning != null || (Block as BlockMPBase)?.HeatCapacity > 0 || this is BEBehaviorMPBrake)
+            {
+                Blockentity.RegisterGameTickListener(onHeatTick, 250);
+            }
+        }
+
+        void restoreHeatFuel()
+        {
+            burning ??= Blockentity.GetBehavior<BEBehaviorBurning>();
+            if (burning == null) return;
+            burning.FirePos = Pos.Copy();
+            burning.FuelPos = Pos.Copy();
+            if (manager != null) burning.AllowFireSpread = manager.AllowMechanicalFireSpread;
+        }
+
+        protected virtual IEnumerable<ItemStack> getHeatParts()
+        {
+            if (PlacedStack != null && (PlacedStack.Block as BlockMPBase)?.HeatCapacity > 0) yield return PlacedStack;
+        }
+
+        public virtual float GetPartSpeed(ItemStack part)
+        {
+            if (network?.Valid != true || Api.Side == EnumAppSide.Server && !network.fullyLoaded) return 0;
+            return this is ILinkageProducer producer ? producer.LinkageSpeed : CurrentSpeed;
+        }
+
+        public virtual float GetFrictionResistance(BlockFacing gearFace = null) => 0;
+
+        public virtual void AddFrictionWork(float work, BlockFacing gearFace = null)
+        {
+            addFrictionWork(PlacedStack, work);
+        }
+
+        protected void addFrictionWork(ItemStack part, float work)
+        {
+            if (part == null || work <= 0 || manager.WearLimitScale == 0) return;
+            float capacity = (part.Block as BlockMPBase)?.HeatCapacity ?? 0;
+            if (capacity <= 0) return;
+
+            migrateHeat(part);
+            float temperature = part.Collectible.GetTemperature(Api.World, part);
+            setTemperature(part, Math.Max(GlobalConstants.CollectibleDefaultTemperature, temperature) + work / capacity);
+        }
+
+        protected virtual ItemStack getHeatPartForDisplay(IPlayer forPlayer) => PlacedStack;
+
+        public float GetHeat(ItemStack part)
+        {
+            float temperature = part.Collectible.GetTemperature(Api.World, part);
+            return Math.Max(0, (temperature - GlobalConstants.CollectibleDefaultTemperature) / (getHeatResistance(part) - GlobalConstants.CollectibleDefaultTemperature));
+        }
+
+        float getHeatResistance(ItemStack part) => part.Collectible.GetCombustibleProperties(Api.World, part, null)?.HeatResistance ?? heatReferenceTemperature;
+
+        float getSmokeLevel(ItemStack part)
+        {
+            if ((part.Collectible.GetCombustibleProperties(Api.World, part, null)?.BurnDuration ?? 0) <= 0) return 0;
+            float temperature = part.Collectible.GetTemperature(Api.World, part);
+            return GameMath.Clamp((temperature - smokeTemperature) / (heavySmokeTemperature - smokeTemperature), 0, 1);
+        }
+
+        void setHeat(ItemStack part, float heat)
+        {
+            float temperature = GlobalConstants.CollectibleDefaultTemperature + Math.Max(0, heat) * (getHeatResistance(part) - GlobalConstants.CollectibleDefaultTemperature);
+            setTemperature(part, temperature);
+        }
+
+        void setTemperature(ItemStack part, float temperature)
+        {
+            part.Collectible.SetTemperature(Api.World, part, temperature, false);
+            ITreeAttribute attributes = part.Attributes.GetTreeAttribute("temperature");
+            attributes?.SetFloat("cooldownInterval", 0);
+            attributes?.SetFloat("cooldownSpeed", cooldownSpeed);
+            heatChanged = true;
+        }
+
+        void migrateHeat(ItemStack part)
+        {
+            if (!part.Attributes.HasAttribute(heatAttribute)) return;
+            if (!part.Attributes.HasAttribute("temperature")) setHeat(part, part.Attributes.GetFloat(heatAttribute));
+            part.Attributes.RemoveAttribute(heatAttribute);
+            heatChanged = true;
+        }
+
+        void onHeatTick(float dt)
+        {
+            float smokeLevel = 0;
+            bool changed = heatChanged;
+            heatChanged = false;
+            bool enabled = manager.WearLimitScale > 0;
+            foreach (ItemStack part in getHeatParts())
+            {
+                if (Api.Side == EnumAppSide.Server)
+                {
+                    migrateHeat(part);
+                    float previous = (float)(part.Attributes.GetTreeAttribute("temperature")?.GetDecimal("temperature", GlobalConstants.CollectibleDefaultTemperature) ?? GlobalConstants.CollectibleDefaultTemperature);
+                    float temperature = part.Collectible.GetTemperature(Api.World, part);
+                    changed |= previous != temperature;
+                    CombustibleProperties combustible = part.Collectible.GetCombustibleProperties(Api.World, part, null);
+
+                    if (burning?.IsBurning != true) part.Attributes.RemoveAttribute(fireFuelAttribute);
+                    if (enabled && combustible?.BurnDuration > 0 && temperature >= combustible.HeatResistance
+                        && burning?.IsBurning == false && !isSmothered())
+                    {
+                        // The marker selects a retained component, not another fire lifetime.
+                        part.Attributes.SetBool(fireFuelAttribute, true);
+                        if (burning.CanBurn(Pos))
+                        {
+                            burning.AllowFireSpread = manager.AllowMechanicalFireSpread;
+                            burning.OnFirePlaced(Pos, Pos, null);
+                            changed |= burning.IsBurning;
+                        }
+                        if (!burning.IsBurning) part.Attributes.RemoveAttribute(fireFuelAttribute);
+                    }
+                }
+                if (Api.Side == EnumAppSide.Client) smokeLevel = Math.Max(smokeLevel, getSmokeLevel(part));
+            }
+
+            if (changed || heatChanged) Blockentity.MarkDirty();
+            heatChanged = false;
+            if (smokeLevel > 0 && enabled && burning?.IsBurning != true) manager.SpawnHeatSmoke(Pos, smokeLevel);
+        }
+
+        public ItemStack GetFireFuel()
+        {
+            foreach (ItemStack part in getHeatParts())
+            {
+                if (part.Attributes.GetBool(fireFuelAttribute)) return part;
+            }
+            return null;
+        }
+
+        bool isSmothered() => Api.World.BlockAccessor.GetBlock(Pos, BlockLayersAccess.Fluid).Attributes?.IsTrue("smothersFire") == true;
+
+        void onFireTick(float dt)
+        {
+            if (manager.WearLimitScale == 0 || GetFireFuel() == null || isSmothered()) burning.KillFire(false);
+            else if (burning.remainingBurnDuration <= 0) burning.KillFire(true);
+        }
+
+        void onFireStarted()
+        {
+            Api.World.BlockAccessor.ExchangeBlock(Block.Id, Pos);
+            if (Api.Side != EnumAppSide.Client || fireSound != null) return;
+
+            BlockSounds sounds = burning.FireBlock.Sounds;
+            if (sounds?.Ambient == null) return;
+            // The ambient scanner cannot detect ignition on an unchanged block.
+            fireSound = ((IClientWorldAccessor)Api.World).LoadSound(new SoundParams()
+            {
+                Location = sounds.Ambient,
+                ShouldLoop = true,
+                Position = Pos.ToVec3f().Add(0.5f, 0.5f, 0.5f),
+                DisposeOnFinish = false,
+                Volume = 1 / sounds.AmbientBlockCount,
+                Range = 40,
+                SoundType = sounds.AmbientSoundType
+            });
+            if (fireSound != null)
+            {
+                fireSound.Start();
+                fireSound.PlaybackPosition = fireSound.SoundLengthSeconds * (float)Api.World.Rand.NextDouble();
+            }
+        }
+
+        void stopFireSound()
+        {
+            fireSound?.Stop();
+            fireSound?.Dispose();
+            fireSound = null;
+        }
+
+        void onFireDeath(bool consumeFuel)
+        {
+            burning.AllowFireSpread = false;
+            stopFireSound();
+            Api.World.BlockAccessor.RemoveBlockLight(burning.FireBlock.LightHsv, Pos);
+            Api.World.BlockAccessor.MarkBlockDirty(Pos);
+            if (Api.Side != EnumAppSide.Server) return;
+
+            ItemStack fuel = GetFireFuel();
+            if (fuel != null)
+            {
+                fuel.Attributes.RemoveAttribute(fireFuelAttribute);
+                setHeat(fuel, 0);
+            }
+
+            Blockentity.MarkDirty(true);
+            if (consumeFuel && fuel != null) burnPart(fuel);
+        }
+
+        protected virtual void burnPart(ItemStack part)
+        {
+            Api.World.BlockAccessor.SetBlock(0, Pos);
+            Api.World.BlockAccessor.TriggerNeighbourBlockUpdate(Pos);
+        }
+
+        protected void appendHeatInfo(ItemStack part, StringBuilder sb)
+        {
+            if (part == null || manager.WearLimitScale == 0) return;
+            float heat = GetHeat(part);
+            if (heat >= heatWarning || getSmokeLevel(part) > 0) sb.AppendLine(Lang.Get("mechanical-overheating"));
+            if (Api.World.EntityDebugMode) sb.AppendLine(Lang.Get("mechanical-heat-debug", part.Collectible.GetTemperature(Api.World, part)));
         }
 
         public override void OnBlockPlaced(ItemStack byItemStack = null)
@@ -318,7 +600,7 @@ namespace Vintagestory.GameContent.Mechanics
             IMechanicalPowerBlock connectedToBlock = Api.World.BlockAccessor.GetBlock(pos) as IMechanicalPowerBlock;
             if (DEBUG) Api.Logger.Notification("tryConnect at " + this.Position + " towards " + toFacing + " " + pos);
 
-            if (connectedToBlock == null || !fitsConnector(connectedToBlock) || !connectedToBlock.HasMechPowerConnectorAt(Api.World, pos, toFacing.Opposite, Block as BlockMPBase)) return false;
+            if (!canConnectTo(Api.World, connectedToBlock, pos, toFacing)) return false;
             BEBehaviorMPBase node = Api.World.BlockAccessor.GetBlockEntity(pos)?.GetBehavior<BEBehaviorMPBase>();
             if (!fitsShaft(node, toFacing)) return false;
             newNetwork = connectedToBlock.GetNetwork(Api.World, pos);
@@ -377,9 +659,18 @@ namespace Vintagestory.GameContent.Mechanics
             return network != null;
         }
 
-        bool fitsConnector(IMechanicalPowerBlock other)
+        public virtual EnumMechanicalPowerConnectorFlags ConnectorFlags => (Block as BlockMPBase)?.ConnectorFlags ?? EnumMechanicalPowerConnectorFlags.All;
+
+        public bool HasCompatibleConnector(BlockMPBase other) => other == null || (ConnectorFlags & other.ConnectorFlags) != 0;
+
+        bool canConnectTo(IWorldAccessor world, IMechanicalPowerBlock neighbour, BlockPos pos, BlockFacing face)
         {
-            return (Block as BlockMPBase)?.HasCompatibleConnector(other as BlockMPBase) != false;
+            if (neighbour == null) return false;
+            BlockMPBase ownBlock = Block as BlockMPBase;
+            BlockFacing opposite = face.Opposite;
+            bool radial = neighbour is BlockAxle axle && axle.IsRadialAxleConnection(opposite, ownBlock);
+            return (radial || HasCompatibleConnector(neighbour as BlockMPBase))
+                && neighbour.HasMechPowerConnectorAt(world, pos, opposite, ownBlock);
         }
 
         bool fitsShaft(BEBehaviorMPBase other, BlockFacing face)
@@ -472,6 +763,8 @@ namespace Vintagestory.GameContent.Mechanics
         public override void OnBlockRemoved()
         {
             base.OnBlockRemoved();
+            stopFireSound();
+            if (burning?.IsBurning == true) Api.World.BlockAccessor.RemoveBlockLight(burning.FireBlock.LightHsv, Pos);
             if (network != null)
             {
                 manager.OnNodeRemoved(this);
@@ -484,6 +777,7 @@ namespace Vintagestory.GameContent.Mechanics
         public override void OnBlockUnloaded()
         {
             base.OnBlockUnloaded();
+            stopFireSound();
             network?.DidUnload(this);
             manager?.RemoveDeviceForRender(this);
         }
@@ -530,6 +824,7 @@ namespace Vintagestory.GameContent.Mechanics
 
             placedStack = tree.GetItemstack("mechanicalMaterialStack");
             placedStack?.ResolveBlockOrItem(worldAccessForResolve);
+            restoreHeatFuel();
             updateMaterialUvOffsets();
 
             SetOrientations();
@@ -596,6 +891,8 @@ namespace Vintagestory.GameContent.Mechanics
 
             float strainedLoad = network?.GetStrainedLoad(Position) ?? 0;
             if (strainedLoad > 0) sb.AppendLine(Lang.Get("mechanical-strained-load", strainedLoad));
+
+            appendHeatInfo(getHeatPartForDisplay(forPlayer), sb);
 
             if (Api.World.EntityDebugMode)
             {
@@ -668,7 +965,11 @@ namespace Vintagestory.GameContent.Mechanics
 
         public virtual float GetRotationalInertia() => (Block as BlockMPBase)?.RotationalInertia ?? 1f;
 
+        public virtual float GetRotationalInertia(BlockFacing gearFace) => 0;
+
         public virtual BlockFacing GetLoadGearFace(BlockFacing side, BlockFacing meshFace) => null;
+
+        public virtual BlockFacing ContactGearFace => null;
 
         public virtual float GetMaxTorque(BlockFacing gearFace) => gearFace == null ? (Block as BlockMPBase)?.GetMaxTorque(placedStack) ?? 0 : 0;
 
@@ -724,7 +1025,8 @@ namespace Vintagestory.GameContent.Mechanics
             BlockPos neibPos = Position.AddCopy(powerOutFacing);
             IMechanicalPowerBlock neibMechBlock = null;
             neibMechBlock = Api.World.BlockAccessor.GetBlock(neibPos) as IMechanicalPowerBlock;
-            if (neibMechBlock != null && (!fitsConnector(neibMechBlock) || !neibMechBlock.HasMechPowerConnectorAt(Api.World, neibPos, powerOutFacing.Opposite, Block as BlockMPBase))) neibMechBlock = null;    // neibMechBlock might be an axle or angled gears pointing the wrong way, so with no available connector -> not on the same network
+            // Adjacent axles or angled gears may face the wrong way.
+            if (!canConnectTo(Api.World, neibMechBlock, neibPos, powerOutFacing)) neibMechBlock = null;
             if (neibMechBlock != null && !fitsShaft(Api.World.BlockAccessor.GetBlockEntity(neibPos)?.GetBehavior<BEBehaviorMPBase>(), powerOutFacing)) neibMechBlock = null;
 
             MechanicalNetwork neibNetwork = neibMechBlock == null ? null : neibMechBlock.GetNetwork(Api.World, neibPos);
@@ -850,7 +1152,7 @@ namespace Vintagestory.GameContent.Mechanics
                 return false;
             }
 
-            if (beMechBase != null && fitsConnector(mechBlock) && mechBlock.HasMechPowerConnectorAt(api.World, exitPos, propagatePath.OutFacing.Opposite, Block as BlockMPBase) && fitsShaft(beMechBase, propagatePath.OutFacing))
+            if (beMechBase != null && canConnectTo(api.World, mechBlock, exitPos, propagatePath.OutFacing) && fitsShaft(beMechBase, propagatePath.OutFacing))
             {
                 beMechBase.Api = api;
                 propagatePath.LoadFrom = this;

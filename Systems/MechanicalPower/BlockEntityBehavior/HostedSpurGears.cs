@@ -72,7 +72,7 @@ namespace Vintagestory.GameContent.Mechanics
 
         public void GetMaterialUvOffset(ICoreClientAPI capi, BlockFacing face, string textureCode, Vec2f offset)
         {
-            ItemStack stack = getStack(face);
+            ItemStack stack = GetStack(face);
             if (stack?.Block is BlockMPBase materialBlock)
             {
                 materialBlock.GetMaterialUvOffset(capi, stack, textureCode, offset);
@@ -83,25 +83,25 @@ namespace Vintagestory.GameContent.Mechanics
             offset.Y = 0;
         }
 
-        ItemStack getStack(BlockFacing face)
+        public ItemStack GetStack(BlockFacing face)
         {
             return face == null ? null : gearStacks[face.Index];
         }
 
         public TGear GetBlock(BlockFacing face)
         {
-            return getStack(face)?.Block as TGear;
+            return GetStack(face)?.Block as TGear;
         }
 
         public float GetMaxTorque(BlockFacing face)
         {
-            ItemStack stack = getStack(face);
+            ItemStack stack = GetStack(face);
             return (stack?.Block as BlockMPBase)?.GetMaxTorque(stack) ?? 0;
         }
 
         public ItemStack GetDrop(BlockFacing face)
         {
-            ItemStack stack = getStack(face);
+            ItemStack stack = GetStack(face);
             return stack?.Block is TGear ? stack.Clone() : null;
         }
 

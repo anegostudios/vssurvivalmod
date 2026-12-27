@@ -386,31 +386,7 @@ namespace Vintagestory.GameContent
                 return cprops.ColSelBoxes;
             }
 
-            long hashkey =
-                  (long)(bect.offsetX * 255 + 255) << 45
-                | (long)(bect.offsetY * 255 + 255) << 36
-                | (long)(bect.offsetZ * 255 + 255) << 27
-                | (long)((bect.rotateY + (bect.rotateY < 0 ? GameMath.TWOPI : 0)) * GameMath.RAD2DEG) << 18
-                | (long)((bect.rotateX + (bect.rotateX < 0 ? GameMath.TWOPI : 0)) * GameMath.RAD2DEG) << 9
-                | (long)((bect.rotateZ + (bect.rotateZ < 0 ? GameMath.TWOPI : 0)) * GameMath.RAD2DEG)
-            ;
-
-            if (cprops.ColSelBoxesByHashkey.TryGetValue(hashkey, out var cuboids))
-            {
-                return cuboids;
-            }
-
-            cprops.ColSelBoxesByHashkey[hashkey] = cuboids = new Cuboidf[cprops.ColSelBoxes.Length];
-            for (int i = 0; i < cuboids.Length; i++)
-            {
-                cuboids[i] = cprops
-                    .ColSelBoxes[i]
-                    .RotatedCopy(bect.rotateX * GameMath.RAD2DEG, bect.rotateY * GameMath.RAD2DEG, bect.rotateZ * GameMath.RAD2DEG, new Vec3d(0.5, 0.5, 0.5)).ClampTo(Vec3f.Zero, Vec3f.One)
-                    .OffsetCopy(bect.offsetX, bect.offsetY, bect.offsetZ)
-                ;
-            }
-
-            return cuboids;
+            return getTransformedBoxes(bect, cprops.ColSelBoxes, cprops.ColSelBoxesByHashkey);
         }
 
         public override Cuboidf[] GetSelectionBoxes(IBlockAccessor blockAccessor, BlockPos pos)
@@ -426,29 +402,65 @@ namespace Vintagestory.GameContent
                 return cprops.ColSelBoxes ?? cprops.SelBoxes;
             }
 
+            if (cprops.SelBoxesByHashkey == null) cprops.SelBoxesByHashkey = new Dictionary<long, Cuboidf[]>();
+            return getTransformedBoxes(bect, cprops.SelBoxes, cprops.SelBoxesByHashkey);
+        }
+
+        private static bool isCacheableOffset(float steps)
+        {
+            return steps >= -128 && steps <= 127 && steps == (int)steps;
+        }
+
+        private static long getAngleBits(float radians)
+        {
+            if (radians < 0) radians += GameMath.TWOPI;
+            return (long)(radians * GameMath.RAD2DEG) & 0x1ff;
+        }
+
+        private static Cuboidf[] getTransformedBoxes(BEBehaviorShapeFromAttributes bect, Cuboidf[] boxes, Dictionary<long, Cuboidf[]> cache)
+        {
+            // Skip the cache for custom offsets that cannot be represented exactly.
+            float offsetX = bect.offsetX * 16;
+            float offsetY = bect.offsetY * 16;
+            float offsetZ = bect.offsetZ * 16;
+            bool cacheable = isCacheableOffset(offsetX) && isCacheableOffset(offsetY) && isCacheableOffset(offsetZ);
+
+            // 12 wrench bits, 9 bits per placement angle and 8 bits per offset in sixteenths.
             long hashkey =
-                  (long)(bect.offsetX * 255 + 255) << 45
-                | (long)(bect.offsetY * 255 + 255) << 36
-                | (long)(bect.offsetZ * 255 + 255) << 27
-                | (long)((bect.rotateY + (bect.rotateY < 0 ? GameMath.TWOPI : 0)) * GameMath.RAD2DEG) << 18
-                | (long)((bect.rotateX + (bect.rotateX < 0 ? GameMath.TWOPI : 0)) * GameMath.RAD2DEG) << 9
-                | (long)((bect.rotateZ + (bect.rotateZ < 0 ? GameMath.TWOPI : 0)) * GameMath.RAD2DEG)
+                  (long)bect.WrenchSteps << 51
+                | getAngleBits(bect.rotateX) << 42
+                | getAngleBits(bect.rotateY) << 33
+                | getAngleBits(bect.rotateZ) << 24
+                | (long)(offsetX + 128) << 16
+                | (long)(offsetY + 128) << 8
+                | (long)(offsetZ + 128)
             ;
 
-            if (cprops.SelBoxesByHashkey == null) cprops.SelBoxesByHashkey = new Dictionary<long, Cuboidf[]>();
-            if (cprops.SelBoxesByHashkey.TryGetValue(hashkey, out var cuboids))
+            if (cacheable && cache.TryGetValue(hashkey, out var cached))
             {
-                return cuboids;
+                return cached;
             }
 
-            cprops.SelBoxesByHashkey[hashkey] = cuboids = new Cuboidf[cprops.SelBoxes.Length];
-            for (int i = 0; i < cuboids.Length; i++)
+            Span<float> matrix = stackalloc float[16];
+            Mat4f.NewIdentity(matrix);
+            Mat4f.Translate(matrix, 0.5f, 0.5f, 0.5f);
+            Mat4f.RotateByXYZ(matrix, bect.wrenchRotateX, bect.wrenchRotateY, bect.wrenchRotateZ);
+            Mat4f.RotateByXYZ(matrix, bect.rotateX, bect.rotateY, bect.rotateZ);
+            Mat4f.Translate(matrix, -0.5f, -0.5f, -0.5f);
+
+            var cuboids = new Cuboidf[boxes.Length];
+            for (int i = 0; i < boxes.Length; i++)
             {
-                cuboids[i] = cprops
-                    .SelBoxes[i]
-                    .RotatedCopy(bect.rotateX * GameMath.RAD2DEG, bect.rotateY * GameMath.RAD2DEG, bect.rotateZ * GameMath.RAD2DEG, new Vec3d(0.5, 0.5, 0.5)).ClampTo(Vec3f.Zero, Vec3f.One)
-                    .OffsetCopy(bect.offsetX, bect.offsetY, bect.offsetZ)
+                cuboids[i] = boxes[i]
+                    .TransformedCopy(matrix)
+                    .ClampTo(Vec3f.Zero, Vec3f.One)
+                    .Translate(bect.offsetX, bect.offsetY, bect.offsetZ)
                 ;
+            }
+
+            if (cacheable)
+            {
+                cache[hashkey] = cuboids;
             }
 
             return cuboids;
@@ -558,8 +570,11 @@ namespace Vintagestory.GameContent
                     return;
                 }
 
-                blockModelData = GetOrCreateMesh(cprops, null, bes.overrideTextureCode).Clone().Rotate(bes.rotateX, bes.rotateY + cprops.Rotation.Y * GameMath.DEG2RAD, bes.rotateZ);
-                decalModelData = GetOrCreateMesh(cprops, decalTexSource, bes.overrideTextureCode).Clone().Rotate(bes.rotateX, bes.rotateY + cprops.Rotation.Y * GameMath.DEG2RAD, bes.rotateZ);
+                var blockMesh = GetOrCreateMesh(cprops, null, bes.overrideTextureCode);
+                blockModelData = bes.TransformMesh(blockMesh, cprops, forceClone: true);
+
+                var decalMesh = GetOrCreateMesh(cprops, decalTexSource, bes.overrideTextureCode);
+                decalModelData = bes.TransformMesh(decalMesh, cprops, forceClone: true);
                 return;
             }
 
@@ -690,7 +705,9 @@ namespace Vintagestory.GameContent
             var cprops = GetTypeProps(bect?.Type, null, bect);
             if (cprops != null)
             {
-                return cprops.CanAttachBlockAt(new Vec3f(bect.rotateX, bect.rotateY, bect.rotateZ), blockFace, attachmentArea);
+                var placementRotation = new Vec3f(bect.rotateX, bect.rotateY, bect.rotateZ);
+                var placementFace = bect.GetLocalFace(blockFace);
+                return cprops.CanAttachBlockAt(placementRotation, placementFace, attachmentArea);
             }
 
             return base.CanAttachBlockAt(blockAccessor, block, pos, blockFace, attachmentArea);

@@ -389,7 +389,7 @@ namespace Vintagestory.GameContent.Mechanics
                 return false;
             }
 
-            if (!axle.HasCompatibleConnector(gearBlock))
+            if (!axle.HasCompatibleConnector(world, axlePos, gearBlock))
             {
                 failureCode = "incompatibleconnector";
                 return false;
@@ -618,7 +618,7 @@ namespace Vintagestory.GameContent.Mechanics
                 return false;
             }
 
-            if (!axle.HasCompatibleConnector(gearBlock))
+            if (!axle.HasCompatibleConnector(world, axlePos, gearBlock))
             {
                 failureCode = "incompatibleconnector";
                 return false;
@@ -709,44 +709,64 @@ namespace Vintagestory.GameContent.Mechanics
 
             if (!ownSupported)
             {
-                // A surviving extra disc takes over when the primary arbor is removed.
-                BlockFacing survivor = null;
-                if (gear != null)
-                {
-                    foreach (BlockFacing face in BlockFacing.ALLFACES)
-                    {
-                        if (gear.HasExtraExternalSpurFace(face))
-                        {
-                            survivor = face;
-                            break;
-                        }
-                    }
-                }
-
-                Block variant = survivor == null
-                    ? null
-                    : world.GetBlock((gear.GetExtraDiscBlock(survivor) ?? this).CodeWithVariant("orientation", $"{survivor.Code[0]}"));
-
-                if (variant == null)
-                {
-                    world.BlockAccessor.BreakBlock(pos, null);
-                    return;
-                }
-
-                List<MechanicalNetwork> networks = gear?.GetConnectedNetworks();
-                if (world.Side == EnumAppSide.Server)
-                {
-                    world.SpawnItemEntity(OnPickBlock(world, pos), pos.ToVec3d().Add(0.5, 0.5, 0.5));
-                }
-                world.BlockAccessor.SetBlock(variant.BlockId, pos, gear.GetExtraExternalSpurDrop(survivor));
-
-                BEBehaviorMPSpurGear replacement = world.BlockAccessor.GetBlockEntity(pos)?.GetBehavior<BEBehaviorMPSpurGear>();
-                if (networks != null) gear.RebuildNetworks(networks);
-                if (replacement?.Network == null) replacement?.RefreshPowerConnections(survivor);
+                RemovePrimaryDisc(world, pos, gear, true);
                 return;
             }
 
             base.OnNeighbourBlockChange(world, pos, neibpos);
+        }
+
+        public void RemovePrimaryDisc(IWorldAccessor world, BlockPos pos, BEBehaviorMPSpurGear gear, bool dropItem)
+        {
+            if (!dropItem && gear?.HasThroughShaft == true)
+            {
+                Block shaft = gear.GetThroughShaftRenderBlock();
+                ItemStack stack = gear.GetThroughShaftDrop();
+                world.BlockAccessor.SetBlock(shaft.BlockId, pos, stack);
+                (shaft as BlockMPBase)?.WasPlaced(world, pos, null);
+                world.BlockAccessor.TriggerNeighbourBlockUpdate(pos);
+                return;
+            }
+
+            // A surviving extra disc takes over when the primary arbor is removed.
+            BlockFacing survivor = null;
+            if (gear != null)
+            {
+                foreach (BlockFacing face in BlockFacing.ALLFACES)
+                {
+                    if (gear.HasExtraExternalSpurFace(face))
+                    {
+                        survivor = face;
+                        break;
+                    }
+                }
+            }
+
+            Block variant = survivor == null
+                ? null
+                : world.GetBlock((gear.GetExtraDiscBlock(survivor) ?? this).CodeWithVariant("orientation", $"{survivor.Code[0]}"));
+
+            if (variant == null)
+            {
+                if (dropItem) world.BlockAccessor.BreakBlock(pos, null);
+                else
+                {
+                    world.BlockAccessor.SetBlock(0, pos);
+                    world.BlockAccessor.TriggerNeighbourBlockUpdate(pos);
+                }
+                return;
+            }
+
+            List<MechanicalNetwork> networks = gear?.GetConnectedNetworks();
+            if (dropItem && world.Side == EnumAppSide.Server)
+            {
+                world.SpawnItemEntity(OnPickBlock(world, pos), pos.ToVec3d().Add(0.5, 0.5, 0.5));
+            }
+            world.BlockAccessor.SetBlock(variant.BlockId, pos, gear.GetExtraExternalSpurDrop(survivor));
+
+            BEBehaviorMPSpurGear replacement = world.BlockAccessor.GetBlockEntity(pos)?.GetBehavior<BEBehaviorMPSpurGear>();
+            if (networks != null) gear.RebuildNetworks(networks);
+            if (replacement?.Network == null) replacement?.RefreshPowerConnections(survivor);
         }
 
         public static bool HasDiscSupport(IWorldAccessor world, BlockPos pos, BlockFacing face)

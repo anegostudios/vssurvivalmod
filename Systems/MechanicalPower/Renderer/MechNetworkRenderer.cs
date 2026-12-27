@@ -31,6 +31,7 @@ namespace Vintagestory.GameContent.Mechanics
             { "transmission", typeof(TransmissionBlockRenderer) },
             { "clutch", typeof(ClutchBlockRenderer) },
             { "pulverizer", typeof(PulverizerRenderer) },
+            { "toggle", typeof(ToggleRenderer) },
             { "autorotor", typeof(CreativeRotorRenderer) }
         };
         

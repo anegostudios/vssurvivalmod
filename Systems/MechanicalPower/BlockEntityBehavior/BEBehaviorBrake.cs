@@ -1,4 +1,5 @@
-﻿using Vintagestory.API.Client;
+﻿using System.Collections.Generic;
+using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
@@ -11,7 +12,10 @@ namespace Vintagestory.GameContent.Mechanics
     {
         BEBrake bebrake;
         float resistance;
+        float maxResistance;
+        float engageRate;
         ILoadedSound brakeSound;
+        BEBehaviorAxleAttachmentFrame frame;
 
         public override CompositeShape Shape { 
             get {
@@ -43,7 +47,41 @@ namespace Vintagestory.GameContent.Mechanics
         {
             base.Initialize(api, properties);
 
+            maxResistance = properties["maxResistance"].AsFloat(3);
+            engageRate = properties["engageRate"].AsFloat(0.05f);
+            frame = Blockentity.GetBehavior<BEBehaviorAxleAttachmentFrame>();
+            if (frame?.FrameStack == null && Block is BlockAxleAttachmentAssembly assembly) frame?.SetFrameStack(new ItemStack(assembly.FrameBlock));
             bebrake.RegisterGameTickListener(OnEvery50Ms, 100);
+        }
+
+        public override float GetFrictionResistance(BlockFacing gearFace = null) => gearFace == null ? resistance : base.GetFrictionResistance(gearFace);
+
+        public override void AddFrictionWork(float work, BlockFacing gearFace = null)
+        {
+            if (gearFace == null) addFrictionWork(frame?.FrameStack ?? PlacedStack, work);
+            else base.AddFrictionWork(work, gearFace);
+        }
+
+        protected override IEnumerable<ItemStack> getHeatParts()
+        {
+            foreach (ItemStack part in base.getHeatParts()) yield return part;
+            if (frame?.FrameStack != null) yield return frame.FrameStack;
+        }
+
+        protected override void burnPart(ItemStack part)
+        {
+            if (part == frame?.FrameStack && Block is BlockAxleAttachmentAssembly assembly) assembly.RemovePart(Api.World, Pos, false);
+            else base.burnPart(part);
+        }
+
+        protected override ItemStack getHeatPartForDisplay(IPlayer forPlayer)
+        {
+            if (Block is BlockAxleAttachmentAssembly assembly)
+            {
+                int frameStart = assembly.GetSelectionBoxes(Api.World.BlockAccessor, Pos).Length - assembly.FrameBlock.SelectionBoxes.Length;
+                if (forPlayer?.CurrentBlockSelection?.SelectionBoxIndex >= frameStart) return frame?.FrameStack;
+            }
+            return base.getHeatPartForDisplay(forPlayer);
         }
 
         public override void SetOrientations()
@@ -59,21 +97,7 @@ namespace Vintagestory.GameContent.Mechanics
 
         private void OnEvery50Ms(float dt)
         {
-            resistance = GameMath.Clamp(resistance + dt / (bebrake.Engaged ? 20 : -10), 0, 3);
-            float speed = System.Math.Abs(CurrentSpeed);
-
-            if (bebrake.Engaged && speed > 0.1)
-            {
-                Api.World.SpawnParticles(
-                    speed * 1.7f,
-                    ColorUtil.ColorFromRgba(60, 60, 60, 100),
-                    Position.ToVec3d().Add(0.1f, 0.5f, 0.1f), 
-                    Position.ToVec3d().Add(0.8f, 0.3f, 0.8f), 
-                    new Vec3f(-0.1f, 0.1f, -0.1f), 
-                    new Vec3f(0.2f, 0.2f, 0.2f), 
-                    2, 0, 0.3f);
-            }
-
+            resistance = GameMath.Clamp(resistance + (bebrake.Engaged ? dt * engageRate : -dt / 10), 0, maxResistance);
             UpdateBreakSounds();
         }
 

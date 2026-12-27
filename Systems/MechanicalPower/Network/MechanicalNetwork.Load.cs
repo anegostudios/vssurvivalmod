@@ -12,7 +12,8 @@ namespace Vintagestory.GameContent.Mechanics
     // - ✔ Hosted gears as their own parts
     // - ✔ Load ratings, strain, and popping an overloaded part off as an item
     // - ✔ Warnings before anything breaks: info text, creaking, shaking, splinters
-    // - Speed limits and overheating/fires for wooden parts
+    // - ✔ Frictional heating and component fires
+    // - Structural overspeed warnings and failure
     public partial class MechanicalNetwork
     {
         // updateNetwork() keeps a 'stalled' system creeping at 0.000001, so that counts as stopped
@@ -122,6 +123,9 @@ namespace Vintagestory.GameContent.Mechanics
             {
                 part.Torque = 0;
                 part.Resistance = 0;
+                part.AirResistance = 0;
+                part.FrictionResistance = 0;
+                part.AppliedFrictionResistance = 0;
                 part.Inertia = 0;
             }
         }
@@ -138,13 +142,39 @@ namespace Vintagestory.GameContent.Mechanics
             MechanicalPowerPart part = getLoadPart(device, null);
             part.Torque = torque;
             part.Resistance = resistance;
+            part.AirResistance = 1 / 1000f;
+            part.FrictionResistance = device.GetFrictionResistance();
             part.Inertia = inertia;
+
+            foreach (BlockFacing face in BlockFacing.ALLFACES)
+            {
+                if (device.GetFrictionResistance(face) <= 0) continue;
+                MechanicalPowerPart gear = getLoadPart(device, face);
+                gear.Inertia = device.GetRotationalInertia(face);
+                part.Inertia -= gear.Inertia;
+                connectLoadParts(part, gear);
+            }
         }
 
-        void updateLoads(float shaftSpeed, float dt)
+        float sampleHostedFriction()
+        {
+            float resistance = 0;
+            foreach (MechanicalPowerPart part in loadParts.Values)
+            {
+                if (part.GearFace == null) continue;
+                part.FrictionResistance = part.Owner.GetFrictionResistance(part.GearFace);
+                part.Resistance = part.FrictionResistance;
+                resistance += (float)Math.Abs(part.GetRatio(angle)) * part.Resistance;
+            }
+            return resistance;
+        }
+
+        void updateLoads(float shaftSpeed, float dt, BEBehaviorMPBase? contact = null, double? contactAcceleration = null, bool updateStrain = true)
         {
             LoadsValid = false;
-            if (!Valid || !fullyLoaded || !loadSamplesComplete)
+            MechanicalPowerPart? contactPart = null;
+            if (!Valid || !fullyLoaded || !loadSamplesComplete ||
+                (contact != null && !loadParts.TryGetValue((contact, contact.ContactGearFace), out contactPart)))
             {
                 clearLoads();
                 return;
@@ -160,7 +190,7 @@ namespace Vintagestory.GameContent.Mechanics
             double phase = angle;
             foreach (MechanicalPowerPart part in loadParts.Values)
             {
-                if (part.Owner.AngleTransform != null && Math.Abs(part.GetRatio(phase)) < 0.00001)
+                if (part.AngleTransform != null && Math.Abs(part.GetRatio(phase)) < 0.00001)
                 {
                     // A rocking linkage has no speed at dead centre, so look just past it
                     phase += linkageDerivativeStep;
@@ -181,7 +211,7 @@ namespace Vintagestory.GameContent.Mechanics
                     return;
                 }
 
-                double ratioChange = part.Owner.AngleTransform == null ? 0 : (part.GetRatio(phase + linkageDerivativeStep) - part.GetRatio(phase - linkageDerivativeStep)) / (2 * linkageDerivativeStep);
+                double ratioChange = part.AngleTransform == null ? 0 : (part.GetRatio(phase + linkageDerivativeStep) - part.GetRatio(phase - linkageDerivativeStep)) / (2 * linkageDerivativeStep);
                 double acceleration = ratioChange * shaftSpeed * shaftSpeed * 0.5;
                 loadRatios[part.Index] = r;
                 loadAccelerations[part.Index] = acceleration;
@@ -193,12 +223,20 @@ namespace Vintagestory.GameContent.Mechanics
 
             double direction = Math.Abs(shaftSpeed) <= stoppedSpeed ? Math.Sign(torque) : Math.Sign(shaftSpeed);
             double resistanceScale = getResistanceScale(torque, capacity, inertia, shaftSpeed, dt / torqueUpdateInterval);
-            double shaftAcceleration = inertia > 0 ? (torque - direction * capacity * resistanceScale - changingRatioTorque) / inertia : 0;
+            double freeTorque = torque - direction * capacity * resistanceScale - changingRatioTorque;
+            double shaftAcceleration = contactAcceleration ?? (inertia > 0 ? freeTorque / inertia : 0);
+            double contactReaction = contactPart == null ? 0 : freeTorque - inertia * shaftAcceleration;
+            if (contactReaction * direction < 0)
+            {
+                contactReaction = 0;
+                shaftAcceleration = inertia > 0 ? freeTorque / inertia : 0;
+            }
             foreach (MechanicalPowerPart part in loadParts.Values)
             {
                 int i = part.Index;
                 double r = loadRatios[i];
                 loadInputs[i] = r * part.Torque - direction * getResistance(part, r, shaftSpeed) * resistanceScale - part.Inertia * r * (r * shaftAcceleration + loadAccelerations[i]);
+                if (part == contactPart) loadInputs[i] -= contactReaction;
             }
 
             LoadsValid = loadGraph.Solve(loadInputs);
@@ -208,10 +246,21 @@ namespace Vintagestory.GameContent.Mechanics
                 return;
             }
 
+            foreach (MechanicalPowerPart part in loadParts.Values)
+            {
+                double reaction = part == contactPart ? Math.Abs(contactReaction / loadRatios[part.Index]) : 0;
+                part.Load = (float)Math.Max(loadGraph.GetLoad(part.Index) / Math.Abs(loadRatios[part.Index]), Math.Max(part.Resistance * resistanceScale, reaction));
+            }
+            if (updateStrain) advanceLoadStrain(dt);
+        }
+
+        void advanceLoadStrain(float dt)
+        {
+            if (!LoadsValid) return;
+
             float limitScale = mechanicalPowerMod.WearLimitScale;
             foreach (MechanicalPowerPart part in loadParts.Values)
             {
-                part.Load = (float)Math.Max(loadGraph.GetLoad(part.Index) / Math.Abs(loadRatios[part.Index]), part.Resistance * resistanceScale);
                 part.UpdateStrain(dt, limitScale);
                 if (part.Strain >= 1 && part.Strain > (overloadedPart?.Strain ?? 0)) overloadedPart = part;
             }
@@ -284,7 +333,7 @@ namespace Vintagestory.GameContent.Mechanics
 
         static double getResistance(MechanicalPowerPart part, double r, double shaftSpeed)
         {
-            return Math.Abs(r) * (part.Resistance + r * r * shaftSpeed * shaftSpeed / 1000);
+            return Math.Abs(r) * (part.Resistance + r * r * shaftSpeed * shaftSpeed * part.AirResistance);
         }
 
         // Brakes and machines only push back as hard as it takes to hold or slow the train

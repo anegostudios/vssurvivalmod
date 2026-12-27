@@ -80,23 +80,15 @@ namespace Vintagestory.GameContent
 
             capi.World.FrameProfiler.Mark("handbook-CollectibleGetHandbookInfo-1");
 
-            List<ItemStack> allCookingContainers = [];
-            List<ItemStack> allFuels = [];
-            List<ItemStack> allMolds = [];
-            List<ItemStack> allAnvils = [];
+            List<ItemStack> allCookingContainers = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallcookingcontainers").ToList();
+            List<ItemStack> allFuels = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallfuels").ToList();
+            List<ItemStack> allMolds = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallmolds").ToList();
+            List<ItemStack> allAnvils = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallanvils").ToList();
 
             List<ItemStack> breakBlocks = [];
 
             foreach (var aStack in allStacks)
             {
-                if (aStack.ItemAttributes?.KeyExists("cookingContainerSlots") == true) allCookingContainers.Add(aStack);
-
-                var combustibleProps = aStack.Collectible?.GetCombustibleProperties(Api.World, aStack, null);
-                if (combustibleProps?.BurnDuration != null || combustibleProps?.BurnTemperature != null) allFuels.Add(aStack);
-
-                if (aStack.Collectible is BlockToolMold or BlockIngotMold) allMolds.Add(aStack);
-                if (aStack.Collectible is BlockAnvil) allAnvils.Add(aStack);
-
                 BlockDropItemStack[] droppedStacks = aStack.Block?.GetDropsForHandbook(aStack, capi.World.Player);
                 if (droppedStacks != null)
                 {
@@ -915,7 +907,7 @@ namespace Vintagestory.GameContent
                         if (capi.World.GetItem("metalbit-" + metal) is not Item bitObj) continue;
                         ItemStack bitStack = new(bitObj);
                         if (!getCanContainerSmelt(capi, containers, fuels, bitStack)) continue;
-                        outputs.AddRange(getMoldedOutput(stack, [bitStack]));
+                        outputs.AddRange(GetMoldedOutput(capi.World, stack, bitStack));
                     }
 
                     if (outputs.Count > 0)
@@ -1792,7 +1784,7 @@ namespace Vintagestory.GameContent
                             sizedmoldable.StackSize = (dstack.ItemAttributes?["requiredUnits"].AsInt(100) ?? 100) / 5;
                             return sizedmoldable;
                         }).ToArray();
-                        ItemStack[] output = getMoldedOutput(dstack, sizedMoldables);
+                        ItemStack[] output = GetMoldedOutput(capi.World, dstack, sizedMoldables[0]);
 
                         SlideshowItemstackTextComponent comp = new SlideshowItemstackTextComponent(capi, sizedMoldables, 40, EnumFloat.Inline, (cs) => openDetailPageFor(getPageCodeForStack(capi, cs)));
                         comp.ShowStackSize = true;
@@ -2845,52 +2837,43 @@ namespace Vintagestory.GameContent
             return DistillationProps.ReadFrom(stack, Api.World);
         }
 
-        ItemStack[] getMoldedOutput(ItemStack mold, ItemStack[] metalmoldables)
+        public static ItemStack[] GetMoldedOutput(IWorldAccessor world, ItemStack mold, ItemStack metal)
         {
-            CombustibleProperties combustibleProps = metalmoldables[0].Collectible.GetCombustibleProperties(Api.World, metalmoldables[0], null);
+            CombustibleProperties combustibleProps = metal.Collectible.GetCombustibleProperties(world, metal, null);
             var ingotStack = combustibleProps?.SmeltedStack?.ResolvedItemStack;
 
             if (mold.Block is BlockIngotMold) return [ingotStack];
             if (mold.Block is not BlockToolMold) return [];
 
-            try
+            var jstack = mold.Block.Attributes?["drop"].AsObject<JsonItemStack>(null, mold.Block.Code.Domain);
+            if (jstack != null)
             {
-                if (mold.Block.Attributes["drop"].Exists)
-                {
-                    JsonItemStack jstack = mold.Block.Attributes["drop"].AsObject<JsonItemStack>(null, mold.Block.Code.Domain);
-                    ItemStack stack = moldedStackFromCode(mold.Block, jstack, ingotStack);
-                    if (stack == null) return [];
-                    return [stack];
-                }
-                else
-                {
-                    JsonItemStack[] jstacks = mold.Block.Attributes["drops"].AsObject<JsonItemStack[]>(null, mold.Block.Code.Domain);
-                    return [.. jstacks.Select(jstack => moldedStackFromCode(mold.Block, jstack, ingotStack)).Where(stack => stack != null)];
-                }
+                var stack = moldedStackFromCode(world, mold.Block, jstack, ingotStack);
+                if (stack == null) return [];
+                return [stack];
             }
-            catch (JsonReaderException)
-            {
-                Api.World.Logger.Error("Failed getting molded stacks from tool mold of block {0}, probably unable to parse drop or drops attribute", mold.Block.Code);
-                throw;
-            }
+
+            var jstacks = mold.Block.Attributes?["drops"].AsObject<JsonItemStack[]>(null, mold.Block.Code.Domain);
+            if (jstacks == null) return [];
+            return [.. jstacks.Select(jstack => moldedStackFromCode(world, mold.Block, jstack, ingotStack)).Where(stack => stack != null)];
         }
 
-        ItemStack moldedStackFromCode(Block mold, JsonItemStack jstack, ItemStack fromMetal)
+        static ItemStack moldedStackFromCode(IWorldAccessor world, Block mold, JsonItemStack jstack, ItemStack fromMetal)
         {
             if (mold == null || jstack == null || fromMetal == null) return null;
 
             string metaltype = fromMetal.Collectible.LastCodePart();
             jstack.Code.Path = jstack.Code.Path.Replace("{metal}", metaltype);
-            jstack.Resolve(Api.World, "tool mold drop for " + mold.Code, false);
+            jstack.Resolve(world, "tool mold drop for " + mold.Code, false);
             return jstack.ResolvedItemStack;
         }
 
         bool getIsAnvilWorkable(ItemStack stack, List<ItemStack> fuels)
         {
             var combustibleProps = stack?.Collectible?.GetCombustibleProperties(Api.World, stack, null);
-            if (stack?.Collectible?.GetCollectibleInterface<IAnvilWorkable>() is not IAnvilWorkable || (combustibleProps == null && (!stack.Collectible.Attributes?["workableTemperature"].Exists ?? true))) return false;
+            if (stack?.Collectible?.GetCollectibleInterface<IAnvilWorkable>() == null || (combustibleProps == null && stack.Collectible.Attributes?["workableTemperature"].Exists != true)) return false;
 
-            float maxFuelTemp = fuels.OrderBy(fuel => fuel.Collectible.GetCombustibleProperties(Api.World, fuel, null).BurnTemperature).Select(fuel => fuel.Collectible.GetCombustibleProperties(Api.World, fuel, null).BurnTemperature).LastOrDefault();
+            float maxFuelTemp = fuels.Select(fuel => fuel.Collectible.GetCombustibleProperties(Api.World, fuel, null).BurnTemperature).Order().LastOrDefault();
             float meltingPoint = combustibleProps?.MeltingPoint / 2 ?? 0;
             float workableTemp = stack.Collectible.Attributes?["workableTemperature"]?.AsFloat(meltingPoint) ?? meltingPoint;
 
@@ -2908,7 +2891,7 @@ namespace Vintagestory.GameContent
 
         bool getCanContainerSmelt(ICoreClientAPI capi, List<ItemStack> containers, List<ItemStack> fuels, ItemStack stack)
         {
-            int maxFuelTemp = fuels.OrderBy(fuel => fuel.Collectible.GetCombustibleProperties(capi.World, fuel, null).BurnTemperature).Select(fuel => fuel.Collectible.GetCombustibleProperties(capi.World, fuel, null).BurnTemperature).LastOrDefault();
+            int maxFuelTemp = fuels.Select(fuel => fuel.Collectible.GetCombustibleProperties(Api.World, fuel, null).BurnTemperature).Order().LastOrDefault();
 
             var combustibleProps = stack?.Collectible?.GetCombustibleProperties(Api.World, stack, null);
             if (combustibleProps == null || combustibleProps.MeltingPoint > maxFuelTemp) return false;
@@ -2923,7 +2906,7 @@ namespace Vintagestory.GameContent
 
         bool getCanSmelt(List<ItemStack> fuels, ItemStack stack)
         {
-            int maxFuelTemp = fuels.OrderBy(fuel => fuel.Collectible.GetCombustibleProperties(Api.World, fuel, null).BurnTemperature).Select(fuel => fuel.Collectible.GetCombustibleProperties(Api.World, fuel, null).BurnTemperature).LastOrDefault();
+            int maxFuelTemp = fuels.Select(fuel => fuel.Collectible.GetCombustibleProperties(Api.World, fuel, null).BurnTemperature).Order().LastOrDefault();
             CombustibleProperties combustibleProps = stack.Collectible.GetCombustibleProperties(Api.World, stack, null);
             if (combustibleProps == null || combustibleProps.MeltingPoint > maxFuelTemp) return false;
             if (combustibleProps.RequiresContainer == false) return true;

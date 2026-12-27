@@ -13,6 +13,7 @@ namespace Vintagestory.GameContent.Mechanics
 {
     public class BEBehaviorMPSpurGear : BEBehaviorMPBase, IRotatable
     {
+        const float frictionResistance = 0.0005f;
         public BlockFacing Facing => spurBlock?.SpurFacing ?? BlockFacing.FromFirstLetter(Block.Variant["orientation"][0]);
         BlockSpurGear spurBlock => Block as BlockSpurGear;
         int toothCount => spurBlock?.ToothCount ?? 16;
@@ -70,10 +71,66 @@ namespace Vintagestory.GameContent.Mechanics
 
         public override BlockFacing GetLoadGearFace(BlockFacing side, BlockFacing meshFace)
         {
+            if (ExternalSpurFaceCount > 1) return HasExternalSpurFace(meshFace) ? meshFace : HasExternalSpurFace(side) ? side : null;
             return side.IsAdjacent(Facing) && HasExternalSpurFace(meshFace) ? meshFace : null;
         }
 
         public override float GetMaxTorque(BlockFacing gearFace) => HasExtraExternalSpurFace(gearFace) ? extraDiscs.GetMaxTorque(gearFace) : base.GetMaxTorque(null);
+
+        protected override IEnumerable<ItemStack> getHeatParts()
+        {
+            foreach (ItemStack part in base.getHeatParts()) yield return part;
+            if (HasThroughShaft) yield return throughShaftStack;
+            foreach (BlockFacing face in BlockFacing.ALLFACES)
+            {
+                ItemStack gear = extraDiscs.GetStack(face);
+                if (gear != null) yield return gear;
+            }
+        }
+
+        public override float GetPartSpeed(ItemStack part)
+        {
+            if (ExternalSpurFaceCount <= 1) return base.GetPartSpeed(part);
+            BlockFacing supportFace = part == PlacedStack ? Facing : null;
+            foreach (BlockFacing face in BlockFacing.ALLFACES)
+            {
+                if (extraDiscs.GetStack(face) == part) supportFace = face;
+            }
+            if (supportFace == null) return 0;
+            BEBehaviorMPBase support = Api.World.BlockAccessor.GetBlockEntity(Pos.AddCopy(supportFace))?.GetBehavior<BEBehaviorMPBase>();
+            return support?.Network?.Valid == true && (Api.Side == EnumAppSide.Client || support.Network.fullyLoaded) ? support.CurrentSpeed : 0;
+        }
+
+        protected override ItemStack getHeatPartForDisplay(IPlayer forPlayer)
+        {
+            if (HasThroughShaft && forPlayer?.CurrentBlockSelection?.SelectionBoxIndex == ExternalSpurFaceCount) return throughShaftStack;
+            BlockFacing face = getSelectedExternalFace(forPlayer);
+            return extraDiscs.GetStack(face) ?? PlacedStack;
+        }
+
+        protected override void burnPart(ItemStack part)
+        {
+            if (part == throughShaftStack)
+            {
+                List<MechanicalNetwork> networks = GetConnectedNetworks();
+                throughShaftStack = null;
+                throughShaftRenderBlock = null;
+                updateShape(Api.World);
+                Blockentity.MarkDirty(true);
+                Api.World.BlockAccessor.MarkBlockDirty(Pos);
+                RebuildNetworks(networks);
+                RefreshPowerConnections();
+                spurBlock.OnNeighbourBlockChange(Api.World, Pos, Pos);
+                return;
+            }
+            foreach (BlockFacing face in BlockFacing.ALLFACES)
+            {
+                if (extraDiscs.GetStack(face) != part) continue;
+                RemoveExtraExternalSpur(face, false);
+                return;
+            }
+            spurBlock.RemovePrimaryDisc(Api.World, Pos, this, false);
+        }
 
         public override void BreakFromOverload(BlockFacing gearFace)
         {
@@ -566,7 +623,20 @@ namespace Vintagestory.GameContent.Mechanics
 
         public override float GetResistance()
         {
-            return 0.0005f;
+            return frictionResistance;
+        }
+
+        public override float GetFrictionResistance(BlockFacing gearFace = null)
+        {
+            if (ExternalSpurFaceCount > 1) return HasExternalSpurFace(gearFace) ? frictionResistance : 0;
+            if (HasThroughShaft && gearFace == Facing) return frictionResistance;
+            return gearFace == null ? frictionResistance : 0;
+        }
+
+        public override void AddFrictionWork(float work, BlockFacing gearFace = null)
+        {
+            if (gearFace == null && HasThroughShaft) addFrictionWork(throughShaftStack, work);
+            else addFrictionWork(extraDiscs.GetStack(gearFace) ?? PlacedStack, work);
         }
 
         public override float GetRotationalInertia()
@@ -575,23 +645,10 @@ namespace Vintagestory.GameContent.Mechanics
             return base.GetRotationalInertia() + (shaft?.RotationalInertia ?? 0f);
         }
 
-        public override void GetBlockInfo(IPlayer forPlayer, StringBuilder sb)
+        protected override float? getSpeedForDisplay(IPlayer forPlayer)
         {
-            if (ExternalSpurFaceCount > 1)
-            {
-                BlockFacing face = getSelectedExternalFace(forPlayer);
-                if (face != null)
-                {
-                    BEBehaviorMPAxle axle = Api.World.BlockAccessor.GetBlockEntity(Pos.AddCopy(face))?.GetBehavior<BEBehaviorMPAxle>();
-                    if (axle != null)
-                    {
-                        axle.GetBlockInfo(forPlayer, sb);
-                        return;
-                    }
-                }
-            }
-
-            base.GetBlockInfo(forPlayer, sb);
+            ItemStack part = getHeatPartForDisplay(forPlayer);
+            return part == null ? base.getSpeedForDisplay(forPlayer) : GetPartSpeed(part);
         }
 
         BlockFacing getSelectedExternalFace(IPlayer forPlayer)

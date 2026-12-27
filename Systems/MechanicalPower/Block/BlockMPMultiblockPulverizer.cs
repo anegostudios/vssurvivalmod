@@ -1,4 +1,5 @@
 using Vintagestory.API.Common;
+using Vintagestory.API.MathTools;
 
 namespace Vintagestory.GameContent.Mechanics
 {
@@ -7,6 +8,18 @@ namespace Vintagestory.GameContent.Mechanics
     /// </summary>
     public class BlockMPMultiblockPulverizer : BlockMPMultiblockBase
     {
+        public override Cuboidf[] GetCollisionBoxes(IBlockAccessor blockAccessor, BlockPos pos)
+        {
+            var principalPos = blockAccessor.GetBlockEntity<BEMPMultiblock>(pos)?.Principal;
+            if (principalPos == null || blockAccessor.GetBlock(principalPos) is not BlockPulverizer frame) return CollisionBoxes;
+
+            return frame.GetTopBoxes(CollisionBoxes);
+        }
+
+        public override Cuboidf[] GetParticleCollisionBoxes(IBlockAccessor blockAccessor, BlockPos pos) => GetCollisionBoxes(blockAccessor, pos);
+
+        public override Cuboidf[] GetSelectionBoxes(IBlockAccessor blockAccessor, BlockPos pos) => GetCollisionBoxes(blockAccessor, pos);
+
         public override bool OnBlockInteractStart(IWorldAccessor world, IPlayer byPlayer, BlockSelection blockSel)
         {
             var principalPos = world.BlockAccessor.GetBlockEntity<BEMPMultiblock>(blockSel.Position)?.Principal;

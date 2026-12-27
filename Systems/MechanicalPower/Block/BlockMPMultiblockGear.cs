@@ -3,9 +3,7 @@ using Vintagestory.API.MathTools;
 
 namespace Vintagestory.GameContent.Mechanics
 {
-    /// <summary>
-    /// An invisible "fake" block used to fill the space taken by the large gear - provides collision boxes and prevents other blocks from being placed here
-    /// </summary>
+    // The filler reserves the rim cell. The moving gear owns its collision and selection boxes.
     public class BlockMPMultiblockGear : BlockMPMultiblockBase
     {
         const float selectionThickness = 0.375f;
@@ -21,10 +19,16 @@ namespace Vintagestory.GameContent.Mechanics
             return [box];
         }
 
+        public static Cuboidf[]? GetOrientedRimBoxes(IBlockAccessor blockAccessor, BlockPos principalPos, bool collision)
+        {
+            if (blockAccessor.GetBlockEntity(principalPos)?.GetBehavior<BEBehaviorMPLargeGear3m>()?.Rotor != null) return [];
+            return GetOrientedRimBoxes(blockAccessor.GetBlock(principalPos), collision);
+        }
+
         Cuboidf[]? getOrientedRimBoxes(IBlockAccessor blockAccessor, BlockPos pos, bool collision)
         {
             var principalPos = blockAccessor.GetBlockEntity<BEMPMultiblock>(pos)?.Principal;
-            return principalPos == null ? null : GetOrientedRimBoxes(blockAccessor.GetBlock(principalPos), collision);
+            return principalPos == null ? null : GetOrientedRimBoxes(blockAccessor, principalPos, collision);
         }
 
         public override Cuboidf[] GetSelectionBoxes(IBlockAccessor blockAccessor, BlockPos pos)

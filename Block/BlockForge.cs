@@ -119,7 +119,7 @@ namespace Vintagestory.GameContent
 
         public override void OnEntityCollide(IWorldAccessor world, Entity entity, BlockPos pos, BlockFacing facing, Vec3d collideSpeed, bool isImpact)
         {
-            if (world.Rand.NextDouble() < 0.05 && GetBlockEntity<BlockEntityForge>(pos)?.IsBurning == true)
+            if (facing == BlockFacing.UP && world.Rand.NextDouble() < 0.05 && GetBlockEntity<BlockEntityForge>(pos)?.IsBurning == true)
             {
                 entity.ReceiveDamage(new DamageSource() { Source = EnumDamageSource.Block, SourceBlock = this, Type = EnumDamageType.Fire, SourcePos = pos.ToVec3d() }, 0.5f);
             }

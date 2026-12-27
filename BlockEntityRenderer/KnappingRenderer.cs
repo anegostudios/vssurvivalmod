@@ -61,12 +61,12 @@ namespace Vintagestory.GameContent
             Vec3d camPos = worldAccess.Player.Entity.CameraPos;
 
             rpi.GlDisableCullFace();
-            IStandardShaderProgram prog = rpi.PreparedStandardShader(pos.X, pos.Y, pos.Z);
+            IStandardShaderProgram prog = rpi.PreparedStandardShader(pos.X, pos.InternalY, pos.Z);
             rpi.BindTexture2d(texId);
 
             prog.ProjectionMatrix = rpi.CurrentProjectionMatrix;
             prog.ViewMatrix = rpi.CameraMatrixOriginf;
-            prog.ModelMatrix = ModelMat.Identity().Translate(pos.X - camPos.X, pos.Y - camPos.Y, pos.Z - camPos.Z).Values;
+            prog.ModelMatrix = ModelMat.Identity().Translate(pos.X - camPos.X, pos.InternalY - camPos.Y, pos.Z - camPos.Z).Values;
 
             rpi.RenderMesh(workItemMeshRef);
 
@@ -86,8 +86,8 @@ namespace Vintagestory.GameContent
             EntityPos plrPos = worldAccess.Player.Entity.Pos;
             Vec3d camPos = worldAccess.Player.Entity.CameraPos;
 
-            outLineColorMul.A = 1 - GameMath.Clamp((float)Math.Sqrt(plrPos.SquareDistanceTo(pos.X, pos.Y, pos.Z)) / 5 - 1f, 0, 1);
-            ModelMat.Set(rpi.CameraMatrixOriginf).Translate(pos.X - camPos.X, pos.Y - camPos.Y, pos.Z - camPos.Z);
+            outLineColorMul.A = 1 - GameMath.Clamp((float)Math.Sqrt(plrPos.SquareDistanceTo(pos.X, pos.InternalY, pos.Z)) / 5 - 1f, 0, 1);
+            ModelMat.Set(rpi.CameraMatrixOriginf).Translate(pos.X - camPos.X, pos.InternalY - camPos.Y, pos.Z - camPos.Z);
 
             float linewidth = api.Settings.Float["wireframethickness"];
             rpi.LineWidth = linewidth;

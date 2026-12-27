@@ -148,7 +148,7 @@ namespace Vintagestory.GameContent
         }
 
 
-
+        Vec4f lightrgbs = new Vec4f();
         public void OnRenderFrame(float dt, EnumRenderStage stage)
         {
             if (stack == null && fuelLevel == 0) return;
@@ -163,7 +163,7 @@ namespace Vintagestory.GameContent
             {
                 int temp = (int)stack.Collectible.GetTemperature(capi.World, stack);
 
-                Vec4f lightrgbs = capi.World.BlockAccessor.GetLightRGBs(pos.X, pos.Y, pos.Z);
+                capi.World.BlockAccessor.GetLightRGBs(pos.X, pos.InternalY, pos.Z, ref lightrgbs);
                 float[] glowColor = ColorUtil.GetIncandescenceColorAsColor4f(temp);
                 int extraGlow = GameMath.Clamp((temp - 550) / 2, 0, 255);
 
@@ -190,7 +190,7 @@ namespace Vintagestory.GameContent
 
                 prog.UniformMatrix("modelMatrix", ModelMat
                     .Identity()
-                    .Translate(pos.X - camPos.X, pos.Y - camPos.Y + 11 / 16f + (fuelLevel-1) / 16f / 4f, pos.Z - camPos.Z)
+                    .Translate(pos.X - camPos.X, pos.InternalY - camPos.Y + 11 / 16f + (fuelLevel-1) / 16f / 4f, pos.Z - camPos.Z)
                     .Values
                 );
                 prog.UniformMatrix("viewMatrix", rpi.CameraMatrixOriginf);
@@ -215,8 +215,6 @@ namespace Vintagestory.GameContent
                 prog.ExtraGodray = 0;
                 prog.OverlayOpacity = 0;
 
-                Vec4f lightrgbs = capi.World.BlockAccessor.GetLightRGBs(pos.X, pos.Y, pos.Z);
-
                 long seed = capi.World.ElapsedMilliseconds/10 + pos.GetHashCode();
                 float flicker = (float)(Math.Sin(seed / 10.0) * 0.2f + Math.Sin(seed / 20.0) * 0.2f + Math.Cos(seed / 110.0) * 0.6f + Math.Sin(seed / 50.0) + 1) / 4f;
 
@@ -233,17 +231,17 @@ namespace Vintagestory.GameContent
                     prog.RgbaGlowIn = new Vec4f(glowColor[0], glowColor[1], glowColor[2], 1);
                 } else
                 {
-                    prog.RgbaGlowIn = new Vec4f(0,0,0,0);
+                    prog.RgbaGlowIn = Vec4f.Zero;
                 }
 
                 prog.NormalShaded = 0;
-                prog.RgbaLightIn = new Vec4f(1, 1, 1, 1);
+                prog.RgbaLightIn = ColorUtil.WhiteArgbVec;
                 prog.TempGlowMode = 1;
 
                 int glow = (int)(255 * targetExtraOxygenRate * 2);
                 
                 prog.ExtraGlow = burning ? glow : 0;
-                prog.ModelMatrix = ModelMat.Identity().Translate(pos.X - camPos.X, pos.Y - camPos.Y + (fuelLevel - 1) / 16f / 4f, pos.Z - camPos.Z).Values;
+                prog.ModelMatrix = ModelMat.Identity().Translate(pos.X - camPos.X, pos.InternalY - camPos.Y + (fuelLevel - 1) / 16f / 4f, pos.Z - camPos.Z).Values;
                 prog.ViewMatrix = rpi.CameraMatrixOriginf;
                 prog.ProjectionMatrix = rpi.CurrentProjectionMatrix;
 

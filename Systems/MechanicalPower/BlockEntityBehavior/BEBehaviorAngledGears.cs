@@ -23,6 +23,7 @@ namespace Vintagestory.GameContent.Mechanics
         public bool newlyPlaced = false;
 
         const float multiGearPhaseStepDeg = 11.75f;
+        const float frictionResistance = 0.0005f;
 
         readonly FaceMountedGearStacks<BlockAngledGears> gearStacks = new("angledGear");
         public int GearFaces => gearStacks.GetFaces().Value();
@@ -58,6 +59,60 @@ namespace Vintagestory.GameContent.Mechanics
         }
 
         public override float GetMaxTorque(BlockFacing gearFace) => gearFace == null ? base.GetMaxTorque(null) : gearStacks.GetMaxTorque(gearFace);
+
+        protected override IEnumerable<ItemStack> getHeatParts()
+        {
+            if (Block is not BlockAngledGearMulti)
+            {
+                foreach (ItemStack part in base.getHeatParts()) yield return part;
+                yield break;
+            }
+
+            foreach (BlockFacing face in BlockFacing.ALLFACES)
+            {
+                ItemStack gear = gearStacks.GetStack(face);
+                if (gear != null) yield return gear;
+            }
+        }
+
+        public override float GetPartSpeed(ItemStack part)
+        {
+            if (Block is not BlockAngledGearMulti) return base.GetPartSpeed(part);
+            if (IsMultiGearJammed) return 0;
+            foreach (BlockFacing face in BlockFacing.ALLFACES)
+            {
+                if (gearStacks.GetStack(face) != part) continue;
+                BEBehaviorMPBase support = Api.World.BlockAccessor.GetBlockEntity(Pos.AddCopy(face))?.GetBehavior<BEBehaviorMPBase>();
+                if (support != null) return support.Network?.Valid == true && (Api.Side == EnumAppSide.Client || support.Network.fullyLoaded) ? support.CurrentSpeed : 0;
+                BlockFacing inputFace = getNetworkInputFace();
+                return inputFace != null && (face == inputFace || hasMultiGearConnection(inputFace, face)) ? base.GetPartSpeed(part) : 0;
+            }
+            return 0;
+        }
+
+        protected override ItemStack getHeatPartForDisplay(IPlayer forPlayer)
+        {
+            if (Block is not BlockAngledGearMulti) return base.getHeatPartForDisplay(forPlayer);
+            int index = forPlayer?.CurrentBlockSelection?.SelectionBoxIndex ?? -1;
+            foreach (BlockFacing face in BlockFacing.ALLFACES)
+            {
+                if (HasGear(face) && index-- == 0) return gearStacks.GetStack(face);
+            }
+            return null;
+        }
+
+        protected override void burnPart(ItemStack part)
+        {
+            foreach (BlockFacing face in BlockFacing.ALLFACES)
+            {
+                if (gearStacks.GetStack(face) != part) continue;
+                List<MechanicalNetwork> networks = GetConnectedNetworks();
+                RemoveGear(face);
+                BlockAngledGearMulti.OnGearsRemoved(Api.World, Pos, this, networks);
+                return;
+            }
+            base.burnPart(part);
+        }
 
         public override void BreakFromOverload(BlockFacing gearFace)
         {
@@ -332,7 +387,7 @@ namespace Vintagestory.GameContent.Mechanics
         public void AddToLargeGearNetwork(BEBehaviorMPLargeGear3m largeGear, BlockFacing outFacing)
         {
             this.JoinNetwork(largeGear.Network, new MechPowerPath(outFacing, largeGear.GearedRatio * largeGear.ratio, null, largeGear.IsRimInverted(), largeGear.AngleTransform));
-            largeGear.Network?.ConnectLoad(largeGear, this);
+            largeGear.Network?.ConnectLoad(largeGear, this, Position.FacingFrom(largeGear.Position));
         }
 
         public override bool IsInvertedNetworkFor(BlockPos pos)
@@ -517,8 +572,22 @@ namespace Vintagestory.GameContent.Mechanics
         public override float GetResistance()
         {
             if (Block is BlockAngledGearMulti && IsMultiGearJammed) return 1000000f;
-            if (Block is BlockAngledGearMulti) return 0.0005f * Math.Max(1, GearCount);
-            return 0.0005f;
+            if (Block is BlockAngledGearMulti) return 0;
+            return frictionResistance;
+        }
+
+        public override float GetFrictionResistance(BlockFacing gearFace = null)
+        {
+            if (Block is not BlockAngledGearMulti) return gearFace == null ? frictionResistance : 0;
+            if (!HasGear(gearFace) || IsMultiGearJammed) return 0;
+            BlockFacing inputFace = getNetworkInputFace();
+            return inputFace != null && (gearFace == inputFace || hasMultiGearConnection(inputFace, gearFace)) ? frictionResistance : 0;
+        }
+
+        public override void AddFrictionWork(float work, BlockFacing gearFace = null)
+        {
+            if (Block is BlockAngledGearMulti) addFrictionWork(gearStacks.GetStack(gearFace), work);
+            else base.AddFrictionWork(work, gearFace);
         }
 
         public override float GetRotationalInertia()
@@ -784,20 +853,8 @@ namespace Vintagestory.GameContent.Mechanics
         {
             if (Block is not BlockAngledGearMulti) return base.getSpeedForDisplay(forPlayer);
             if (IsMultiGearJammed) return 0;
-
-            int index = forPlayer?.CurrentBlockSelection?.SelectionBoxIndex ?? -1;
-            foreach (BlockFacing face in BlockFacing.ALLFACES)
-            {
-                if (!HasGear(face)) continue;
-                if (index-- != 0) continue;
-
-                BEBehaviorMPBase support = Api.World.BlockAccessor.GetBlockEntity(Position.AddCopy(face))?.GetBehavior<BEBehaviorMPBase>();
-                if (support != null) return support.CurrentSpeed;
-
-                BlockFacing inputFace = getNetworkInputFace();
-                return inputFace != null && (face == inputFace || hasDifferentAxisGear(inputFace)) ? CurrentSpeed : 0;
-            }
-            return null;
+            ItemStack part = getHeatPartForDisplay(forPlayer);
+            return part == null ? null : GetPartSpeed(part);
         }
 
         public override void GetBlockInfo(IPlayer forPlayer, StringBuilder sb)

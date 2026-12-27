@@ -43,7 +43,8 @@ namespace Vintagestory.GameContent
 
         string ICustomChiselMaterialName.GetName(ItemStack itemStack)
         {
-            return Lang.Get("chiselmaterialnamewithorientation-"+ Variant["rotation"], itemStack.GetName());
+            string name = itemStack.GetName();
+            return Lang.GetIfExists("chiselmaterialnamewithorientation-" + Variant["rotation"], name) ?? name;
         }
     }
 }

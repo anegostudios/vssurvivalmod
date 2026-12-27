@@ -285,7 +285,8 @@ using Vintagestory.API.Config;
 
             { "category": "multiplayer", "code": "allowLandClaiming", "dataType": "bool", "default": "true" },
             { "category": "multiplayer", "code": "classExclusiveRecipes", "dataType": "bool", "default": "true" },
-            { "category": "multiplayer", "code": "auctionHouse", "dataType": "bool", "default": "true" }
+            { "category": "multiplayer", "code": "auctionHouse", "dataType": "bool", "default": "true" },
+            { "category": "multiplayer", "code": "maxAuctionsPerPlayer", "dataType": "dropdown", "values": ["10", "30", "60", "100", "200", "500", "10000"], "names": ["10", "30", "60", "100", "200", "500", "10000"], "default": "100" }
         ]
     }
     """

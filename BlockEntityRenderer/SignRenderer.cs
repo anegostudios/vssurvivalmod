@@ -76,6 +76,7 @@ namespace Vintagestory.GameContent
         public float fontSize =20;
         EnumVerticalAlign verticalAlign;
         internal bool translateable;
+        protected Vec4f lightrgbs = new Vec4f();
 
         // Some static fields used for Performance control in OnRenderFrame()
         private static float lastDt = -1;
@@ -240,9 +241,7 @@ namespace Vintagestory.GameContent
             if (prog == null)
             {
                 rpi.GlDisableCullFace();
-
                 progCached = prog = rpi.PreparedStandardShader(pos.X, pos.InternalY, pos.Z);
-
                 prog.ViewMatrix = rpi.CameraMatrixOriginf;
                 prog.ProjectionMatrix = rpi.CurrentProjectionMatrix;
                 prog.NormalShaded = 0;
@@ -251,8 +250,12 @@ namespace Vintagestory.GameContent
                 prog.AlphaTest = 0.05f;
                 prog.OverlayOpacity = 0;
             }
+            else
+            {
+                api.World.BlockAccessor.GetLightRGBs(pos.X, pos.InternalY, pos.Z, ref lightrgbs);
+                prog.RgbaLightIn = lightrgbs;
+            }
 
-            prog.RgbaLightIn = api.World.BlockAccessor.GetLightRGBs(pos);
             prog.Tex2D = loadedTexture.TextureId;
             prog.ModelMatrix = ModelMat
                 .Identity()

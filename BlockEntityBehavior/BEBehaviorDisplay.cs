@@ -135,13 +135,35 @@ public class BEBehaviorDisplay : BEBehaviorContainer, ILongInteractable, IIntera
         var heldDAttr = collObj?.Attributes?["displayable"]["shelf"].AsObject<DisplayableAttributes>(null);
         if (heldDAttr != null)
         {
-            if (collObj.Attributes == null) collObj.Attributes = new JsonObject(new JObject());
-            collObj.Attributes.Token["displayable"]["shelf"]["transform"] = JToken.FromObject(ModelTransform.CreateFromTreeAttribute(data as TreeAttribute));
+            if (collObj.Attributes == null)
+            {
+                collObj.Attributes = new JsonObject(new JObject());
+            }
+
+            // Cannot directly set due to tesselation thread race conditions
+            var cloned = collObj.Attributes.Clone();
+            cloned.Token["displayable"]["shelf"]["transform"] = JToken.FromObject(ModelTransform.CreateFromTreeAttribute(data as TreeAttribute));
+            collObj.Attributes = cloned;
         }
 
-        MeshCache.Clear();
-        MarkMeshesDirty(Api.World);
-        Api.World.BlockAccessor.MarkBlockDirty(Pos);   // always redraw on client after updating meshes
+        bool markdirty = false;
+        foreach (var slot in inventory)
+        {
+            if (slot.Empty) continue;
+            if (object.ReferenceEquals(slot.Itemstack.Collectible, collObj))
+            {
+                markdirty = true;
+                var key = getMeshCacheKey(slot);
+                MeshCache.Remove(key);
+            }
+        }
+
+        if (markdirty)
+        {
+            //MarkMeshesDirty(Api.World);
+            Api.World.BlockAccessor.MarkBlockDirty(Pos);   // always redraw on client after updating meshes
+        }
+        
     }
 
 
@@ -891,7 +913,7 @@ public class BEBehaviorDisplay : BEBehaviorContainer, ILongInteractable, IIntera
         foreach (var (slotid, slot) in inventory.SlotsByslotId)
         {
             if (slot.Empty || slot.Itemstack.Collectible?.Code == null) continue;
-            mesher.AddMeshData(getCachedMesh(slot), TfMatrices[slotid]);
+            mesher.AddMeshData(getOrCreateMesh(slot as ItemSlotDisplay), TfMatrices[slotid]);
         }
 
         var tfMatrix = new Matrixf().Translate(0.5f, 0, 0.5f).RotateY(MeshAngleRad).Translate(-0.5f, 0, -0.5f).Values;

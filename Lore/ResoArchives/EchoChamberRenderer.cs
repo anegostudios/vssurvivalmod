@@ -21,7 +21,7 @@ namespace Vintagestory.GameContent
         protected float[] tmpMvMat = Mat4f.Create();
         protected EntityAgent eagent;
         protected bool shapeFresh;
-        Vec4f lightrgbs;
+        Vec4f lightrgbs = new Vec4f();
 
         LoadedTexture echoTexture1;
         LoadedTexture echoTexture2;
@@ -145,13 +145,7 @@ namespace Vintagestory.GameContent
                 TesselateShape();
             }
 
-            lightrgbs = capi.World.BlockAccessor.GetLightRGBs((int)(entity.Pos.X + entity.SelectionBox.X1 - entity.OriginSelectionBox.X1), (int)entity.Pos.Y, (int)(entity.Pos.Z + entity.SelectionBox.Z1 - entity.OriginSelectionBox.Z1));
-
-            if (entity.SelectionBox.Y2 > 1)
-            {
-                Vec4f lightrgbs2 = capi.World.BlockAccessor.GetLightRGBs((int)(entity.Pos.X + entity.SelectionBox.X1 - entity.OriginSelectionBox.X1), (int)entity.Pos.Y + 1, (int)(entity.Pos.Z + entity.SelectionBox.Z1 - entity.OriginSelectionBox.Z1));
-                if (lightrgbs2.W > lightrgbs.W) lightrgbs = lightrgbs2;
-            }
+            capi.World.BlockAccessor.GetLightestRGBs((int)(entity.Pos.X + entity.SelectionBox.X1 - entity.OriginSelectionBox.X1), (int)entity.Pos.InternalY, (int)(entity.Pos.Z + entity.SelectionBox.Z1 - entity.OriginSelectionBox.Z1), 2, ref lightrgbs);
         }
 
 
@@ -167,7 +161,7 @@ namespace Vintagestory.GameContent
 
             loadModelMatrix(entity);
             Vec3d camPos = capi.World.Player.Entity.CameraPos;
-            OriginPos.Set((float)(entity.Pos.X - camPos.X), (float)(entity.Pos.Y - camPos.Y), (float)(entity.Pos.Z - camPos.Z));
+            OriginPos.Set((float)(entity.Pos.X - camPos.X), (float)(entity.Pos.InternalY - camPos.Y), (float)(entity.Pos.Z - camPos.Z));
 
             capi.Render.GlDisableCullFace();
             capi.Render.GlMatrixModeModelView();

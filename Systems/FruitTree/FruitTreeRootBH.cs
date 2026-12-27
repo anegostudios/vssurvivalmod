@@ -193,7 +193,6 @@ namespace Vintagestory.GameContent
                                 props.workingState = (temp < props.EnterDormancyTemp) ? EnumFruitTreeState.Empty : EnumFruitTreeState.Fruiting;
                                 props.lastStateChangeTotalDays = LastRootTickTotalDays;
                                 markDirty = true;
-
                             }
                             break;
                         case EnumFruitTreeState.Fruiting:
@@ -243,24 +242,31 @@ namespace Vintagestory.GameContent
                             {
                                 updateVernalizedHours(props, temp);
 
-                                if (temp >= 20 || (temp > 15 && LastRootTickTotalDays - props.lastCheckAtTotalDays > 3))   // if very warm, go immediately to Empty, skip vernalization (but misses flowering?)
+                                props.warmDays = temp > 15 ? props.warmDays + (float)stateUpdateIntervalDays : 0;
+
+                                if (temp >= 20 || props.warmDays > 2.99f)   // if very warm, go immediately to Empty, skip vernalization (but misses flowering?)
                                 {
                                     props.workingState = EnumFruitTreeState.Empty;
                                     props.lastStateChangeTotalDays = LastRootTickTotalDays;
+                                    props.warmDays = 0;
                                     markDirty = true;
                                 }
                                 else if (props.vernalizedHours > props.VernalizationHours)
                                 {
                                     props.workingState = EnumFruitTreeState.DormantVernalized;
                                     props.lastStateChangeTotalDays = LastRootTickTotalDays;
+                                    props.warmDays = 0;
                                     markDirty = true;
                                 }
                             }
                             break;
                         case EnumFruitTreeState.DormantVernalized:
                             {
-                                if (temp >= 15 || (temp > 10 && LastRootTickTotalDays - props.lastCheckAtTotalDays > 3))
+                                props.warmDays = temp > 10 ? props.warmDays + (float)stateUpdateIntervalDays : 0;
+
+                                if (temp >= 15 || props.warmDays > 2.99f)
                                 {
+                                    props.warmDays = 0;
                                     props.workingState = EnumFruitTreeState.Flowering;
                                     props.lastStateChangeTotalDays = LastRootTickTotalDays;
                                     markDirty = true;
@@ -271,7 +277,6 @@ namespace Vintagestory.GameContent
                             break;
                     }
 
-                    props.lastCheckAtTotalDays = LastRootTickTotalDays;
                 }
 
                 

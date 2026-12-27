@@ -32,8 +32,8 @@ namespace Vintagestory.GameContent
             this.pos = pos;
             this.isInOutputSlot = isInOutputSlot;
 
-            potPos = new Vec3d(pos.X + 0.5d, pos.Y + 0.5d, pos.Z + 0.5d);  // Центр костра
-            aabb = new Cuboidd(pos.X, pos.Y, pos.Z, pos.X + 1, pos.Y + 1, pos.Z + 1);
+            potPos = new Vec3d(pos.X + 0.5d, pos.InternalY + 0.5d, pos.Z + 0.5d);  // Центр костра
+            aabb = new Cuboidd(pos.X, pos.InternalY, pos.Z, pos.X + 1, pos.InternalY + 1, pos.Z + 1);
 
             BlockCookedContainer potBlock = capi.World.GetBlock(stack.Collectible.CodeWithVariant("type", "cooked")) as BlockCookedContainer;
 
@@ -83,7 +83,7 @@ namespace Vintagestory.GameContent
             rpi.GlDisableCullFace();
             rpi.GlToggleBlend(true);
 
-            IStandardShaderProgram prog = rpi.PreparedStandardShader(pos.X, pos.Y, pos.Z);
+            IStandardShaderProgram prog = rpi.PreparedStandardShader(pos.X, pos.InternalY, pos.Z);
 
             prog.DontWarpVertices = 0;
             prog.AddRenderFlags = 0;
@@ -100,7 +100,7 @@ namespace Vintagestory.GameContent
 
 
             prog.ModelMatrix = ModelMat.Identity()
-                                       .Translate(pos.X - camPos.X + 0.001f, pos.Y - camPos.Y, pos.Z - camPos.Z - 0.001f)
+                                       .Translate(pos.X - camPos.X + 0.001f, pos.InternalY - camPos.Y, pos.Z - camPos.Z - 0.001f)
                                        .Translate(0f, 1 / 16f, 0f)
                                        .Values;
 
@@ -117,7 +117,7 @@ namespace Vintagestory.GameContent
                 float cookIntensity = GameMath.Clamp((temp - 50) / 50, 0, 1);
 
                 prog.ModelMatrix = ModelMat.Identity()
-                                           .Translate(pos.X - camPos.X, pos.Y - camPos.Y, pos.Z - camPos.Z)
+                                           .Translate(pos.X - camPos.X, pos.InternalY - camPos.Y, pos.Z - camPos.Z)
                                            .Translate(0, 6.5f / 16f, 0)
                                            .Translate(-origx, 0, -origz)
                                            .RotateX(cookIntensity * GameMath.Sin(capi.World.ElapsedMilliseconds / 50f) / 60)

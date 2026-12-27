@@ -166,7 +166,7 @@ namespace Vintagestory.GameContent
 
                 if (damageable && isLog)
                 {
-                    DamageItem(world, byEntity, itemslot);
+                    DamageItem(world, byEntity, itemslot, itemslot.Itemstack?.ItemAttributes?["blockBreakingDurabilityLoss"].AsInt(1) ?? 1);
                     if (itemslot.Itemstack == null) axeHasDurability = false;
                 }
 

@@ -87,12 +87,13 @@ namespace Vintagestory.GameContent
             return true;
         }
 
-        public string[] getShapeElements()
+        public string[] getShapeElements() => GetShapeElements(CurrentCompletedStage);
+
+        public string[] GetShapeElements(int completedStage)
         {
             HashSet<string> addElements = new();
 
-            int cstage = CurrentCompletedStage;
-            for (int i = 0; i <= cstage; i++)
+            for (int i = 0; i <= completedStage; i++)
             {
                 ConstructionStage stage = Stages[i];
                 if (stage.AddElements != null)
@@ -204,7 +205,6 @@ namespace Vintagestory.GameContent
 
                 foreach (ConstructionIngredient ingred in stage.RequireStacks)
                 {
-                    List<ItemStack> stacksl = new();
                     foreach (KeyValuePair<string, string> val in StoredWildCards)
                     {
                         ingred.FillPlaceHolder(val.Key, val.Value);
@@ -232,18 +232,17 @@ namespace Vintagestory.GameContent
 
         private bool tryConsumeIngredients(EntityAgent byEntity, ItemSlot handslot)
         {
-            IPlayer plr = (byEntity as EntityPlayer).Player;
+            IPlayer plr = (byEntity as EntityPlayer)?.Player;
+            if (plr == null) return false;
 
             ConstructionStage stage = Stages[CurrentCompletedStage + 1];
             IInventory hotbarinv = plr.InventoryManager.GetHotbarInventory();
+            if (stage.RequireStacks == null || stage.RequireStacks.Length == 0) return true;
 
-            List<KeyValuePair<ItemSlot, int>> takeFrom = new();
-            List<ConstructionIngredient> requireIngreds = new();
-            if (stage.RequireStacks == null) return true;
+            List<KeyValuePair<ItemSlot, int>> takeFrom = [];
+            var requireIngreds = stage.RequireStacks.Select(stacks => stacks.Clone()).ToList();
 
-            for (int i = 0; i < stage.RequireStacks.Length; i++) requireIngreds.Add(stage.RequireStacks[i].Clone());
-
-            Dictionary<string, string> storeWildCard = new();
+            Dictionary<string, string> storeWildCard = [];
 
             bool skipMatCost = plr?.WorldData.CurrentGameMode == EnumGameMode.Creative && byEntity.Controls.CtrlKey;
 
@@ -254,105 +253,140 @@ namespace Vintagestory.GameContent
                 {
                     ingred.FillPlaceHolder(val.Key, val.Value);
                 }
+
                 if (!ingred.Resolve(api.World, "Require stack for construction stage " + i + " on " + codeForErrorLogging))
                 {
                     if (ingred.MatchingType == EnumRecipeMatchType.Exact) return false;
                 }
+
+                if (skipMatCost && ingred.StoreWildCard != null)
+                {
+                    StoredWildCards["wood"] = "oak"; // skipMatCost is just for creative mode debugging, so don't care if this is hardcoded here
+                    StoredWildCards["metal"] = "iron";
+                }
             }
 
+            if (skipMatCost) return true;
 
-
-            foreach (ItemSlot slot in hotbarinv)
+            var activeSlot = plr.InventoryManager.ActiveHotbarSlot;
+            for (int i = 0; i < requireIngreds.Count; i++)
             {
-                if (slot.Empty) continue;
-                if (requireIngreds.Count == 0) break;
+                ConstructionIngredient ingred = requireIngreds[i];
+                string wildcard = ingred.StoreWildCard;
 
-                for (int i = 0; i < requireIngreds.Count; i++)
+                if (wildcard != null)
                 {
-                    ConstructionIngredient ingred = requireIngreds[i];
-
-                    if (!skipMatCost && ingred.SatisfiesAsIngredient(slot.Itemstack, false))
+                    System.Collections.Generic.OrderedDictionary<string, int> quantityByVariant = [];
+                    if (!activeSlot.Empty && ingred.SatisfiesAsIngredient(activeSlot.Itemstack, false))
                     {
-                        if (ingred.StoreWildCard != null)
+                        string variant = activeSlot.Itemstack.Collectible.Variant[wildcard];
+                        if (activeSlot.StackSize > ingred.Quantity)
                         {
-                            string variant = slot.Itemstack.Collectible.Variant[ingred.StoreWildCard];
-                            if (!storeWildCard.TryGetValue(ingred.StoreWildCard, out string firstVariant))
-                            {
-                                int available = hotbarinv.Where(other => !other.Empty && ingred.SatisfiesAsIngredient(other.Itemstack, false) && other.Itemstack.Collectible.Variant[ingred.StoreWildCard] == variant).Sum(other => other.StackSize);
-                                if (available < ingred.Quantity) continue;
-                                storeWildCard[ingred.StoreWildCard] = variant;
-                            }
-                            else if (firstVariant != variant) continue;
+                            storeWildCard[wildcard] = variant;
+                            int amountToTake = Math.Min(ingred.Quantity, activeSlot.StackSize);
+                            takeFrom.Add(new KeyValuePair<ItemSlot, int>(activeSlot, amountToTake));
+                            requireIngreds.RemoveAt(i);
+                            i--;
+                            continue;
                         }
+                        quantityByVariant[variant] = activeSlot.StackSize;
+                    }
 
-                        int amountToTake = Math.Min(ingred.Quantity, slot.Itemstack.StackSize);
-                        takeFrom.Add(new KeyValuePair<ItemSlot, int>(slot, amountToTake));
+                    foreach (var slot in hotbarinv)
+                    {
+                        if (slot == activeSlot || slot.Empty) continue;
+                        if (!ingred.SatisfiesAsIngredient(slot.Itemstack, false)) continue;
+
+                        string variant = slot.Itemstack.Collectible.Variant[wildcard];
+                        quantityByVariant[variant] = quantityByVariant.GetValueOrDefault(variant) + slot.StackSize;
+                    }
+
+                    if (quantityByVariant.Count == 0) break;
+                    if (quantityByVariant.Values.All(quantity => quantity < ingred.Quantity))
+                    {
+                        ingred.Quantity -= quantityByVariant.Values.Max();
+                        break;
+                    }
+
+                    storeWildCard[wildcard] = quantityByVariant.First(e => e.Value >= ingred.Quantity).Key;
+                }
+
+                if (!activeSlot.Empty && ingred.SatisfiesAsIngredient(activeSlot.Itemstack, false))
+                {
+                    if (wildcard == null || storeWildCard[wildcard] == activeSlot.Itemstack.Collectible.Variant[wildcard])
+                    {
+                        int amountToTake = Math.Min(ingred.Quantity, activeSlot.StackSize);
+                        takeFrom.Add(new KeyValuePair<ItemSlot, int>(activeSlot, amountToTake));
 
                         ingred.Quantity -= amountToTake;
                         if (ingred.Quantity <= 0)
                         {
                             requireIngreds.RemoveAt(i);
                             i--;
+                            continue;
                         }
                     }
-                    else if (skipMatCost)
+                }
+
+                foreach (ItemSlot slot in hotbarinv)
+                {
+                    if (slot == activeSlot || slot.Empty || !ingred.SatisfiesAsIngredient(slot.Itemstack, false)) continue;
+                    if (wildcard != null && storeWildCard[wildcard] != slot.Itemstack.Collectible.Variant[wildcard]) continue;
+
+                    int amountToTake = Math.Min(ingred.Quantity, slot.StackSize);
+                    takeFrom.Add(new KeyValuePair<ItemSlot, int>(slot, amountToTake));
+
+                    ingred.Quantity -= amountToTake;
+                    if (ingred.Quantity <= 0)
                     {
-                        if (ingred.StoreWildCard != null)
-                        {
-                            storeWildCard["wood"] = "oak"; // skipMatCost is just for creative mode debugging, so don't care if this is hardcoded here
-                            storeWildCard["metal"] = "iron";
-                        }
+                        requireIngreds.RemoveAt(i);
+                        i--;
+                        break;
                     }
                 }
             }
 
-            if (!skipMatCost && requireIngreds.Count > 0)
+            if (requireIngreds.Count > 0)
             {
                 ConstructionIngredient ingred = requireIngreds[0];
-                if (plr is IClientPlayer cplr)
-                {
-                    (plr.Entity.Api as ICoreClientAPI).TriggerIngameError(
-                        this,
-                        "missingstack",
-                        Lang.Get("ingameerror-missingstack", ingred.Quantity, ingred.MatchingType != EnumRecipeMatchType.Exact ? Lang.Get(ingred.Name ?? "") : ingred.ResolvedItemStack.GetName())
-                    );
-                }
+                (plr.Entity.Api as ICoreClientAPI)?.TriggerIngameError(
+                    this,
+                    "missingstack",
+                    Lang.Get("ingameerror-missingstack", ingred.Quantity, ingred.MatchingType != EnumRecipeMatchType.Exact ? Lang.Get(ingred.Name ?? "") : ingred.ResolvedItemStack.GetName())
+                );
 
                 return false;
             }
 
-            foreach (KeyValuePair<string, string> val in storeWildCard)
+            foreach ((string key, string value) in storeWildCard)
             {
-                this.StoredWildCards[val.Key] = val.Value;
+                this.StoredWildCards[key] = value;
             }
 
-            if (!skipMatCost)
+            bool soundPlayed = false;
+            foreach ((var slot, int quantity) in takeFrom)
             {
-                bool soundPlayed = false;
-                foreach (KeyValuePair<ItemSlot, int> kvp in takeFrom)
+                if (!soundPlayed)
                 {
-                    if (!soundPlayed)
+                    AssetLocation soundLoc = null;
+                    ItemStack stack = slot.Itemstack;
+                    if (stack.Block != null) soundLoc = stack.Block.Sounds?.Place.Location;
+
+                    if (soundLoc == null)
                     {
-                        AssetLocation soundLoc = null;
-                        ItemStack stack = kvp.Key.Itemstack;
-                        if (stack.Block != null) soundLoc = stack.Block.Sounds?.Place.Location;
-
-                        if (soundLoc == null)
-                        {
-                            soundLoc = stack.Collectible.GetBehavior<CollectibleBehaviorGroundStorable>()?.GetStorageProperties(stack)?.PlaceRemoveSound;
-                        }
-
-                        if (soundLoc != null)
-                        {
-                            soundPlayed = true;
-                            Vec3d pos = positionForSound?.Invoke();
-                            api.World.PlaySoundAt(new SoundAttributes() { Location = soundLoc }, pos.X, pos.Y, pos.Z, dimension, null);
-                        }
+                        soundLoc = stack.Collectible.GetBehavior<CollectibleBehaviorGroundStorable>()?.GetStorageProperties(stack)?.PlaceRemoveSound;
                     }
 
-                    kvp.Key.TakeOut(kvp.Value);
-                    kvp.Key.MarkDirty();
+                    if (soundLoc != null)
+                    {
+                        soundPlayed = true;
+                        Vec3d pos = positionForSound?.Invoke();
+                        api.World.PlaySoundAt(new SoundAttributes() { Location = soundLoc }, pos.X, pos.Y, pos.Z, dimension, plr);
+                    }
                 }
+
+                slot.TakeOut(quantity);
+                slot.MarkDirty();
             }
 
             return true;

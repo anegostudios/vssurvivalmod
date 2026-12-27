@@ -324,15 +324,19 @@ namespace Vintagestory.GameContent
 
         protected virtual void InitInventory(Block block, ICoreAPI api)
         {
+            EnumItemStorageFlags? storageType = null;
+
             if (block?.Attributes != null)
             {
                 var props = block.Attributes["properties"][type];
                 if (!props.Exists) props = block.Attributes["properties"]["*"];
                 quantitySlots = props["quantitySlots"].AsInt(quantitySlots);
                 retrieveOnly = props["retrieveOnly"].AsBool(false);
+                storageType = props["storageType"].AsObject<EnumItemStorageFlags?>(null);
             }
 
-            inventory = new InventoryGeneric(quantitySlots, null, null, null);
+            inventory = new InventoryGeneric(quantitySlots, null, null);
+            if (storageType.HasValue) foreach (var slot in inventory) slot.StorageType = storageType.Value;
             inventory.BaseWeight = 1f;
             inventory.OnGetSuitability = (sourceSlot, targetSlot, isMerge) => (isMerge ? (inventory.BaseWeight + 3) : (inventory.BaseWeight + 1)) + (sourceSlot.Inventory is InventoryBasePlayer ? 1 : 0);
             inventory.OnGetAutoPullFromSlot = GetAutoPullFromSlot;

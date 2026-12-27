@@ -224,13 +224,13 @@ namespace Vintagestory.GameContent
             rpi.GlDisableCullFace();
             rpi.GlToggleBlend(true, EnumBlendMode.PremultipliedAlpha);
 
-            IStandardShaderProgram prog = rpi.PreparedStandardShader(pos.X, pos.Y, pos.Z);
+            IStandardShaderProgram prog = rpi.PreparedStandardShader(pos.X, pos.InternalY, pos.Z);
 
             prog.Tex2D = loadedTexture.TextureId;
 
             prog.ModelMatrix = ModelMat
                 .Identity()
-                .Translate(pos.X - camPos.X, pos.Y - camPos.Y, pos.Z - camPos.Z)
+                .Translate(pos.X - camPos.X, pos.InternalY - camPos.Y, pos.Z - camPos.Z)
                 .Values
             ;
 

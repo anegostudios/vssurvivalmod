@@ -1,7 +1,5 @@
-using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
-using Vintagestory.API.MathTools;
 
 #nullable disable
 
@@ -54,21 +52,6 @@ namespace Vintagestory.GameContent
             {
                 lod2mesh = createMesh(cprops, true);
             }
-        }
-
-        public override MeshData createMesh(IShapeTypeProps cprops, bool forLOD2 = false)
-        {
-            MeshData mesh;
-            bool noOffset = offsetX == 0 && offsetY == 0 && offsetZ == 0;
-            float angleY = rotateY + cprops.Rotation.Y * GameMath.DEG2RAD;
-            MeshData baseMesh = clutterBlock.GetOrCreateMesh(cprops, null, null, forLOD2);
-
-            if (rotateX == 0 && angleY == 0 && rotateZ == 0 && noOffset) mesh = baseMesh;
-            else mesh = baseMesh.Clone().Rotate(Origin, rotateX, angleY, rotateZ);
-
-            if (!noOffset) mesh.Translate(offsetX, offsetY, offsetZ);
-
-            return mesh;
         }
 
         public override void FromTreeAttributes(ITreeAttribute tree, IWorldAccessor worldAccessForResolve)

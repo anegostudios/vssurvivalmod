@@ -43,6 +43,7 @@ namespace Vintagestory.GameContent
         public bool Visible { get; set; } = true;
         public abstract PageText GetPageText();
         public abstract bool IsDuplicate { get; }
+        public abstract bool IsCraftable { get; }
         public abstract float SearchWeightOffset { get; }
 
         public abstract void ComposePage(GuiComposer detailViewGui, ElementBounds textBounds, ItemStack[] allstacks, ActionConsumable<string> openDetailPageFor);

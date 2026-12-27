@@ -98,16 +98,28 @@ public class BEBehaviorFruitingBush : BlockEntityBehavior, IAnimalFoodSource, IL
         BState.Growthstate = EnumFruitingBushGrowthState.Young;
     }
 
-    public FarmlandFastForwardUpdate onUpdate()
+    private void updateHealthState()
     {
-        if (BState.Growthstate == EnumFruitingBushGrowthState.Dead) return null;
-
-        if (GetHealthState() != BState.PrevHealthState)
+        var health = GetHealthState();
+        if (health != BState.PrevHealthState)
         {
+            BState.PrevHealthState = health;
             BState.MeshDirty = true;
             Blockentity.MarkDirty(true);
         }
 
+        if (health == EnumFruitingBushHealthState.Barren &&
+            BState.Growthstate is EnumFruitingBushGrowthState.Flowering or EnumFruitingBushGrowthState.Ripening or EnumFruitingBushGrowthState.Ripe)
+        {
+            setGrowthState(EnumFruitingBushGrowthState.Mature);
+        }
+    }
+
+    public FarmlandFastForwardUpdate onUpdate()
+    {
+        if (BState.Growthstate == EnumFruitingBushGrowthState.Dead) return null;
+
+        updateHealthState();
         bool isYoung = BState.Growthstate == EnumFruitingBushGrowthState.Young;
         if (BESoil == null && Api.World.Calendar.TotalDays >= BState.MatureTotalDays && isYoung)
         {
@@ -116,11 +128,9 @@ public class BEBehaviorFruitingBush : BlockEntityBehavior, IAnimalFoodSource, IL
             Blockentity.MarkDirty(true);
         }
 
-        BState.PrevHealthState = GetHealthState();
-
         return (hourIntervall, conds, lightGrowthSpeedFactor, _) =>
         {
-            BState.TransitionHoursLeft -= hourIntervall * lightGrowthSpeedFactor;
+            if (BState.Growthstate == EnumFruitingBushGrowthState.Dead) return;
 
             if (conds.Temperature < bhBush.DieBelowTemperature)
             {
@@ -144,6 +154,10 @@ public class BEBehaviorFruitingBush : BlockEntityBehavior, IAnimalFoodSource, IL
                 return;
             }
 
+            updateHealthState();
+            if (BState.Growthstate == EnumFruitingBushGrowthState.Mature && BState.PrevHealthState == EnumFruitingBushHealthState.Barren) return;
+
+            BState.TransitionHoursLeft -= hourIntervall * lightGrowthSpeedFactor;
             bool reset = conds.Temperature < bhBush.ResetGrowthBelowTemperature || conds.Temperature > bhBush.ResetGrowthAboveTemperature;
             if (reset && !isYoung)
             {
@@ -187,6 +201,7 @@ public class BEBehaviorFruitingBush : BlockEntityBehavior, IAnimalFoodSource, IL
                 if (BState.Growthstate == EnumFruitingBushGrowthState.Ripe)
                 {
                     consumeNutrients();
+                    updateHealthState();
                 }
             }
             else Blockentity.MarkDirty();
@@ -229,6 +244,17 @@ public class BEBehaviorFruitingBush : BlockEntityBehavior, IAnimalFoodSource, IL
         var nf = bhBush.growthStageMonths[(int)BState.Growthstate];
         var mul = BState.Growthstate == EnumFruitingBushGrowthState.Ripe ? getRipeTimeMul() : 1 / bhBush.GrowthRateMul;
         return mul * nf.nextFloat() * Api.World.Calendar.DaysPerMonth * Api.World.Calendar.HoursPerDay;
+    }
+
+    public override void OnPlacementBySchematic(ICoreServerAPI api, IBlockAccessor blockAccessor, BlockPos pos, Dictionary<int, Dictionary<int, int>> replaceBlocks, int centerrockblockid, Block layerBlock, bool resolveImports)
+    {
+        base.OnPlacementBySchematic(api, blockAccessor, pos, replaceBlocks, centerrockblockid, layerBlock, resolveImports);
+
+        // Only young bushes should have a future maturity date in the destination world.
+        if (api != null && BState.Growthstate != EnumFruitingBushGrowthState.Young)
+        {
+            BState.MatureTotalDays = Math.Min(BState.MatureTotalDays, api.World.Calendar.TotalDays);
+        }
     }
 
     public override void OnBlockPlaced(ItemStack byItemStack = null)
@@ -387,7 +413,8 @@ public class BEBehaviorFruitingBush : BlockEntityBehavior, IAnimalFoodSource, IL
     public EnumFruitingBushHealthState GetHealthState()
     {
         if (BState.WildBushState != null) return (EnumFruitingBushHealthState)BState.WildBushState;
-        return ((npkNutrients[0] + npkNutrients[1] + npkNutrients[2]) / 3f / 100f) switch
+        var nutrients = npkNutrients;
+        return ((nutrients[0] + nutrients[1] + nutrients[2]) / 3f / 100f) switch
         {
             < 0.1f => EnumFruitingBushHealthState.Barren,
             < 0.3f => EnumFruitingBushHealthState.Struggling,

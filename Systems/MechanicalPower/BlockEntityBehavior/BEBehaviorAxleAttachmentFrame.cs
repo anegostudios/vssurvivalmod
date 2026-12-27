@@ -8,6 +8,8 @@ namespace Vintagestory.GameContent.Mechanics
     {
         ItemStack? frameStack;
 
+        public ItemStack? FrameStack => frameStack;
+
         public ItemStack? GetFrameStack() => frameStack?.Clone();
 
         public void SetFrameStack(ItemStack stack)

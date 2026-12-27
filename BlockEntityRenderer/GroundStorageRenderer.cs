@@ -46,7 +46,7 @@ public class GroundStorageRenderer : IRenderer
     {
         accumDelta += deltaTime;
         var pos = capi.World.Player.Entity.Pos;
-        var dist = groundStorage.Pos.DistanceSqTo(pos.X, pos.Y, pos.Z);
+        var dist = groundStorage.Pos.DistanceSqTo(pos.X, pos.InternalY, pos.Z);
         var outOfRange = RenderRange * RenderRange < dist;
 
         // update temp only every second
@@ -60,7 +60,7 @@ public class GroundStorageRenderer : IRenderer
         var rpi = capi.Render;
         var camPos = capi.World.Player.Entity.CameraPos;
 
-        var prog = rpi.PreparedStandardShader(groundStorage.Pos.X, groundStorage.Pos.Y, groundStorage.Pos.Z);
+        var prog = rpi.PreparedStandardShader(groundStorage.Pos.X, groundStorage.Pos.InternalY, groundStorage.Pos.Z);
         rpi.GlDisableCullFace();
         rpi.GlToggleBlend(true);
 
@@ -80,7 +80,7 @@ public class GroundStorageRenderer : IRenderer
 
             ModelMat
                 .Identity()
-                .Translate(groundStorage.Pos.X - camPos.X, groundStorage.Pos.Y - camPos.Y, groundStorage.Pos.Z - camPos.Z)
+                .Translate(groundStorage.Pos.X - camPos.X, groundStorage.Pos.InternalY - camPos.Y, groundStorage.Pos.Z - camPos.Z)
                 .Translate(0.5f, 0.5f, 0.5f)
                 .RotateY(groundStorage.MeshAngle)
                 .Translate(-0.5f, -0.5f, -0.5f)

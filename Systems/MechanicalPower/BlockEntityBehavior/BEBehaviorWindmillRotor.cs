@@ -128,12 +128,15 @@ namespace Vintagestory.GameContent.Mechanics
 
         protected float powerMul = 1f;
 
+        public override bool RequiresNetworkTick => true;
+
         public BEBehaviorWindmillRotor(BlockEntity blockentity) : base(blockentity) { }
 
         public override void Initialize(ICoreAPI api, JsonObject properties)
         {
             base.Initialize(api, properties);
 
+            loadRotor();
             powerMul = properties["powerMul"].AsFloat(1);
             this.sound = new AssetLocation("sounds/effect/swoosh");
             weatherSystem = Api.ModLoader.GetModSystem<WeatherSystemBase>();
@@ -158,76 +161,45 @@ namespace Vintagestory.GameContent.Mechanics
                 var dist = Api.ModLoader.GetModSystem<ModSystemWindTurbulence>().GetNearestTurbulenceDistance(Pos);
                 turbulenceExposed = dist < SelfTurbulenceRadius;
                 if (prevTurb != turbulenceExposed) Blockentity.MarkDirty(true);
-
-                // Todo: Entity Fling and Damage thing
-                /*Cuboidd cuboid = new Cuboidd(-sailLength + 0.1, -sailLength + 0.1, 0.2, sailLength - 0.2, sailLength - 0.2, 0.8);
-                float rot = (ownFacing.HorizontalAngleIndex+1) * 90;
-
-                cuboid = cuboid.RotatedCopy(0, rot, 0, new Vec3d(0.5, 0.5, 0.5));
-                cuboid = cuboid.OffsetCopy(Position.X, Position.Y, Position.Z);
-
-                Api.World.SpawnParticles(100, ColorUtil.WhiteArgb, cuboid.Start, cuboid.End, new Vec3f(), new Vec3f(), 2f, 0);
-
-                Vec3d centerPos = Position.ToVec3d().Add(0.5, 0.5, 0.5);
-
-                partitionUtil.WalkEntityPartitions(centerPos, SailLength + 1, (e) =>
-                {
-                    if (!e.IsInteractable) return;
-                    if (cuboid.IntersectsOrTouches(e.CollisionBox, e.Pos.X, e.Pos.Y, e.Pos.Z))
-                    {
-                        e.ReceiveDamage(new DamageSource() { SourceBlock = Block, SourcePos = Position.ToVec3d().Add(0.5, 0.5, 0.5), Type = EnumDamageType.BluntAttack, Source = EnumDamageSource.Block }, 0.5f);
-
-                        float dx = (float)(centerPos.X - e.Pos.X);
-                        float dy = (float)(centerPos.Y - e.Pos.Y);
-                        float dz = (float)(centerPos.Y - e.Pos.Z);
-
-                        e.Pos.Motion.Add(dx, dy, dz);
-                    }
-                });*/
-
-                if (obstructed(sailLength + 1))
-                {
-                    Api.World.PlaySoundAt(new AssetLocation("sounds/effect/toolbreak"), Position, 0, null, false, 20, 1f);
-
-                    var sailStack = SailStack;
-                    Api.World.Logger.Audit("Dropped {0}x{1} because they where obstructed at rotor {2}.",
-                        sailStack.StackSize * sailLength,
-                        sailStack.Collectible.Code,
-                        Pos
-                    );
-                    while (sailLength-- > 0)
-                    {
-                        Api.World.SpawnItemEntity(sailStack, Blockentity.Pos);
-                    }
-                    sailLength = 0;
-                    Blockentity.MarkDirty(true);
-                    this.network.updateNetwork(manager.getTickNumber());
-                }
             }
         }
 
         public override void OnBlockBroken(IPlayer byPlayer = null)
         {
             var sailStack = SailStack;
-            Api.World.Logger.Audit("{0} Got {1}x{2} dropped from breaking the rotor at {3}.",
-                byPlayer?.PlayerName,
-                sailStack.StackSize * sailLength,
-                sailStack.Collectible.Code,
-                Pos
-            );
-            while (sailLength-- > 0)
+            if (sailStack != null)
             {
-                Api.World.SpawnItemEntity(sailStack, Blockentity.Pos);
+                Api.World.Logger.Audit("{0} Got {1}x{2} dropped from breaking the rotor at {3}.",
+                    byPlayer?.PlayerName,
+                    sailStack.StackSize * sailLength,
+                    sailStack.Collectible.Code,
+                    Pos
+                );
+                while (sailLength-- > 0)
+                {
+                    Api.World.SpawnItemEntity(sailStack, Blockentity.Pos);
+                }
             }
 
             base.OnBlockBroken(byPlayer);
         }
 
-        ItemStack SailStack
+        public ItemStack SailStack
         {
             get
             {
-                var jstack = Block.Attributes["sailStack"].AsObject<JsonItemStack>();
+                var jstack = Block.Attributes?["sailStack"].AsObject<JsonItemStack>();
+                if (jstack == null) return null;
+
+                var mechBlock = Block as BlockMPBase;
+                if (mechBlock?.UsesMaterialAttributes == true)
+                {
+                    foreach ((string material, string value) in mechBlock.MaterialProperties.GetMaterialValues(PlacedStack) ?? [])
+                    {
+                        jstack.FillPlaceHolder(material, value);
+                    }
+                }
+
                 jstack.Resolve(Api.World, Block.Code + " sail stack");
                 return jstack.ResolvedItemstack;
             }
@@ -235,38 +207,55 @@ namespace Vintagestory.GameContent.Mechanics
 
         public bool OnInteract(IPlayer byPlayer)
         {
-            if (sailLength >= Block.Attributes["sailedShapes"]["maxLength"].AsInt(0)) return false;
+            if (sailLength >= ((BlockWindmillRotor)Block).MaxSailLength) return false;
 
             ItemSlot slot = byPlayer.InventoryManager.ActiveHotbarSlot;
-            if (slot.Empty || slot.StackSize < 4) return false;
+            if (slot.Empty) return false;
 
             var sailStack = SailStack;
 
-            if (!slot.Itemstack.Equals(Api.World, sailStack, GlobalConstants.IgnoredStackAttributes)) return false;
-
-            if (obstructed(sailLength + 2))
+            if (sailStack != null)
             {
-                if (Api.Side == EnumAppSide.Client)
+                if (slot.Itemstack.Class != sailStack.Class || slot.Itemstack.Id != sailStack.Id)
                 {
-                    (Api as ICoreClientAPI).TriggerIngameError(this, "notenoughspace", Lang.Get("Cannot add more sails. Make sure there's space for the sails to rotate freely"));
+                    (Api as ICoreClientAPI)?.TriggerIngameError(this, "notsailitem", Lang.Get("ingameerror-windmillroter-notsailitem"));
+                    return false;
                 }
 
+                if (!slot.Itemstack.Attributes.Equals(Api.World, sailStack.Attributes, GlobalConstants.IgnoredStackAttributes))
+                {
+                    (Api as ICoreClientAPI)?.TriggerIngameError(this, "wrongsailmaterial", Lang.Get("ingameerror-windmillroter-wrongsailmaterial"));
+                    return false;
+                }
+
+                if (slot.StackSize < 4)
+                {
+                    (Api as ICoreClientAPI)?.TriggerIngameError(this, "notenoughsails", Lang.Get("ingameerror-windmillroter-notenoughsails"));
+                    return false;
+                }
+            }
+
+            MechanicalRotor extended = ((BlockWindmillRotor)Block).CreateRotor(Api, Position, sailLength + 1);
+            if (!extended.CanFit(Api.World, UnwrappedAngleRad, collider.Id))
+            {
+                (Api as ICoreClientAPI)?.TriggerIngameError(this, "notenoughspace", Lang.Get("ingameerror-windmillroter-obstructed"));
                 return false;
             }
 
-            if (byPlayer.WorldData.CurrentGameMode != EnumGameMode.Creative)
+            if (sailStack != null && byPlayer.WorldData.CurrentGameMode != EnumGameMode.Creative)
             {
                 slot.TakeOut(sailStack.StackSize);
                 slot.MarkDirty();
             }
             Api.World.Logger.Audit("{0} Put {1}x{2} onto rotor at {3}.",
                 byPlayer.PlayerName,
-                sailStack.StackSize,
-                sailStack.Collectible.Code,
+                sailStack?.StackSize ?? 0,
+                sailStack?.Collectible.Code ?? string.Empty,
                 Pos
             );
 
             sailLength++;
+            refreshRotor(extended);
             updateShape(Api.World);
 
             if (Api.Side == EnumAppSide.Server)
@@ -278,48 +267,20 @@ namespace Vintagestory.GameContent.Mechanics
             return true;
         }
 
-        protected bool obstructed(int len)
+        void loadRotor()
         {
-            BlockPos tmpPos = new BlockPos(Position.dimension);
-
-            for (int dxz = -len; dxz <= len; dxz++)
-            {
-                int len2 = (int)Math.Sqrt(len * len - dxz * dxz);
-
-                for (int dy = -len2; dy <= len2; dy++)
-                {
-                    if (dxz == 0 && dy == 0) continue;
-                    if (len > 1 && Math.Abs(dxz) == len && Math.Abs(dy) == len) continue;
-
-                    int dx = ownFacing.Axis == EnumAxis.Z ? dxz : 0;
-                    int dz = ownFacing.Axis == EnumAxis.X ? dxz : 0;
-                    tmpPos.Set(Position.X + dx, Position.Y + dy, Position.Z + dz);
-
-                    Block block = Api.World.BlockAccessor.GetBlock(tmpPos);
-                    Cuboidf[] collBoxes = block.GetCollisionBoxes(Api.World.BlockAccessor, tmpPos);
-                    if (collBoxes != null && collBoxes.Length > 0 && !(block is BlockSnowLayer) && !(block is BlockSnow))
-                    {
-                        //var ps = tmpPos.ToVec3d() + new Vec3d(0.5, 0.5, 0.5);
-                        //Api.World.SpawnParticles(1, ColorUtil.ColorFromRgba([255, 0, 0, 255]), ps, ps, new(), new(), 1, 0, 1, EnumParticleModel.Cube);
-                        return true;
-                    }
-                    else
-                    {
-                        //var ps = tmpPos.ToVec3d() + new Vec3d(0.5, 0.5, 0.5);
-                        //Api.World.SpawnParticles(1, ColorUtil.ColorFromRgba([255, 255, 255, 255]), ps, ps, new(), new(), 1, 0, 1, EnumParticleModel.Cube);
-                    }
-                }
-            }
-
-            return false;
+            refreshRotor(rotor ?? ((BlockWindmillRotor)Block).CreateRotor(Api, Position, sailLength));
         }
 
         public override void FromTreeAttributes(ITreeAttribute tree, IWorldAccessor worldAccessForResolve)
         {
+            int previousLength = sailLength;
             sailLength = tree.GetInt("sailLength");
+            if (previousLength != sailLength) rotor = null;
             turbulenceExposed = tree.GetBool("turbulenceExposed");
 
             base.FromTreeAttributes(tree, worldAccessForResolve);
+            if (Api != null) loadRotor();
         }
 
         public override void ToTreeAttributes(ITreeAttribute tree)
@@ -354,21 +315,7 @@ namespace Vintagestory.GameContent.Mechanics
                 return;
             }
 
-            if (sailLength == 0)
-            {
-                Shape = new CompositeShape()
-                {
-                    Base = Block.Shape.Base,
-                    rotateY = Block.Shape.rotateY
-                };
-            }
-            else
-            {
-                var al = AssetLocation.Create(Block.Attributes["sailedShapes"]["wildcardPath"].AsString(), Block.Code.Domain);
-                al.Path = al.Path.Replace("{length}", "" + sailLength);
-
-                Shape = new CompositeShape() { Base = al, rotateY = Block.Shape.rotateY };
-            }
+            Shape = ((BlockWindmillRotor)Block).GetRotorShape(sailLength);
         }
 
         public override void GetBlockInfo(IPlayer forPlayer, StringBuilder sb)

@@ -91,6 +91,28 @@ public class CollectibleBehaviorTypedTexture : CollectibleBehavior, IContainedMe
         return materials;
     }
 
+    public override void GetHeldItemName(StringBuilder sb, ItemStack itemStack)
+    {
+        string materialKey = string.Empty;
+        List<object> materialNames = [];
+
+        for (int i = 0; i < materialTypes.Length; i++)
+        {
+            if (translationEntries[i] == null) continue;
+
+            materialKey = $"{materialKey}-{materialTypes[i]}";
+
+            string material = itemStack.Attributes.GetString(materialTypes[i], defaults[i]);
+            materialNames.Add(Lang.Get(translationEntries[i].Replace("{" + materialTypes[i] + "}", material)));
+        }
+
+        string name = Lang.GetMatchingIfExists($"{collObj.Code.Domain}:{itemStack.Class.ToString().ToLowerInvariant()}-{collObj.Code.Path}{materialKey}", materialNames.ToArray());
+        if (name == null) return;
+
+        sb.Clear();
+        sb.Append(name);
+    }
+
 
     public override void GetHeldItemInfo(ItemSlot inSlot, StringBuilder dsc, IWorldAccessor world, bool withDebugInfo)
     {

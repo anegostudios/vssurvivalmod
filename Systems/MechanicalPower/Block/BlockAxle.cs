@@ -139,6 +139,16 @@ namespace Vintagestory.GameContent.Mechanics
             return dirs[0] == facing.Code[0] || (dirs.Length > 1 && dirs[1] == facing.Code[0]);
         }
 
+        public static string GetRotation(EnumAxis axis)
+        {
+            return axis switch
+            {
+                EnumAxis.X => "we",
+                EnumAxis.Y => "ud",
+                _ => "ns"
+            };
+        }
+
         EnumAxis getAxleAxis() => BlockFacing.FromFirstLetter(Variant["rotation"][0]).Axis;
 
         public BlockFacing GetAxleEndFromSelection(BlockPos axlePos, BlockSelection blockSel, BlockFacing fallback)
@@ -269,8 +279,18 @@ namespace Vintagestory.GameContent.Mechanics
             return base.GetPlacedBlockInteractionHelp(world, selection, forPlayer).Append(gearInteractions);
         }
 
+        public bool IsRadialAxleConnection(BlockFacing face, BlockMPBase other) => other is BlockAxle && !IsOrientedTo(face);
+
         public override bool HasMechPowerConnectorAt(IWorldAccessor world, BlockPos pos, BlockFacing face, BlockMPBase forBlock)
         {
+            // Parallel axles can mesh through their gears even when their shafts don't fit.
+            if (IsRadialAxleConnection(face, forBlock))
+            {
+                BEBehaviorMPAxle axle = world.BlockAccessor.GetBlockEntity(pos)?.GetBehavior<BEBehaviorMPAxle>();
+                BEBehaviorMPAxle neighAxle = world.BlockAccessor.GetBlockEntity(new FastBlockPos(pos).Offset(face))?.GetBehavior<BEBehaviorMPAxle>();
+                return axle?.GetAxleMeshingFace(world, neighAxle, face) != null;
+            }
+
             if (!HasCompatibleConnector(forBlock)) return false;
 
             if (forBlock is BlockSpurGear spurGear)
@@ -288,14 +308,6 @@ namespace Vintagestory.GameContent.Mechanics
 
                 // A spur with a through-shaft passes power along its axis.
                 return world.BlockAccessor.GetBlockEntity(gearPos)?.GetBehavior<BEBehaviorMPSpurGear>()?.HasThroughShaft == true;
-            }
-
-            // Parallel axles with meshing hosted gears connect across the shared face.
-            if (forBlock is BlockAxle)
-            {
-                BEBehaviorMPAxle axle = world.BlockAccessor.GetBlockEntity(pos)?.GetBehavior<BEBehaviorMPAxle>();
-                BEBehaviorMPAxle neighAxle = world.BlockAccessor.GetBlockEntity(pos.AddCopy(face))?.GetBehavior<BEBehaviorMPAxle>();
-                if (axle?.GetAxleMeshingFace(world, neighAxle, face) != null) return true;
             }
 
             return IsOrientedTo(face);
@@ -398,10 +410,15 @@ namespace Vintagestory.GameContent.Mechanics
                 return true;
             }
 
-            if (hotbarSlot?.Itemstack?.Block is BlockAxleAttachment attachment)
+            ItemStack stack = hotbarSlot?.Itemstack;
+            BlockAxleAttachment attachment = stack?.Block as BlockAxleAttachment;
+            if (attachment != null || (stack?.Block is BlockLargeGear3m && stack.Attributes.GetBool(BlockLargeGear3m.BodyAttribute)))
             {
                 string failureCode = "";
-                if (!attachment.TryAttachToAxle(world, byPlayer, hotbarSlot.Itemstack, this, blockSel, ref failureCode))
+                bool placed = attachment != null
+                    ? attachment.TryAttachToAxle(world, byPlayer, stack, this, blockSel, ref failureCode)
+                    : stack.Block.TryPlaceBlock(world, byPlayer, stack, blockSel, ref failureCode);
+                if (!placed)
                 {
                     (api as ICoreClientAPI)?.TriggerIngameError(this, failureCode, Lang.Get($"placefailure-{failureCode}"));
                 }
@@ -426,12 +443,7 @@ namespace Vintagestory.GameContent.Mechanics
             BlockFacing largeGearRimFacing = getVerticalLargeGearRimFacing(world, blockSel.Position);
             if (largeGearRimFacing != null)
             {
-                string rotation = largeGearRimFacing.Axis switch
-                {
-                    EnumAxis.X => "we",
-                    EnumAxis.Y => "ud",
-                    _ => "ns"
-                };
+                string rotation = GetRotation(largeGearRimFacing.Axis);
                 Block toPlaceBlock = world.GetBlock(CodeWithVariant("rotation", rotation));
                 if (toPlaceBlock != null && toPlaceBlock.DoPlaceBlock(world, byPlayer, blockSel, itemstack))
                 {

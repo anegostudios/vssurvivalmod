@@ -75,7 +75,8 @@ namespace Vintagestory.GameContent
                 return [];
             }
 
-            WorldInteraction[] interactions = ObjectCacheUtil.GetOrCreate(world.Api, "rightClickPickupEntityInteractions", () =>
+            string cacheKey = requireSneaking ? "rightClickPickupEntityInteractionsShift" : "rightClickPickupEntityInteractions";
+            WorldInteraction[] interactions = ObjectCacheUtil.GetOrCreate(world.Api, cacheKey, () =>
             {
                 return new WorldInteraction[] {
                     new()

@@ -93,6 +93,12 @@ public class CollectibleBehaviorRepairable : CollectibleBehavior
 
         foreach (IRecipeIngredient ingredient in recipe.RecipeIngredients)
         {
+            int durabilityCost = 1;
+            if (ingredient is CraftingRecipeIngredient craftingIngredient && craftingIngredient.IsTool)
+            {
+                durabilityCost = craftingIngredient.ToolDurabilityCost;
+            }
+
             ItemStack? ingredientStack = ingredient.ResolvedItemStack;
             if (ingredientStack == null)
             {
@@ -102,7 +108,7 @@ public class CollectibleBehaviorRepairable : CollectibleBehavior
                 if (ingredientStack == null) return 0;
             }
 
-            repairValue += GetIngredientRepairValue(ingredientStack) * ingredient.Quantity;
+            repairValue += GetIngredientRepairValue(ingredientStack) * ingredient.Quantity * durabilityCost;
         }
 
         return (int)Math.Ceiling(repairValue);
@@ -116,6 +122,16 @@ public class CollectibleBehaviorRepairable : CollectibleBehavior
         }
 
         float ingredientRepairValueMultiplier = stack.Collectible.Attributes?["repairValueMultiplier"].AsFloat(1) ?? 1;
+
+        IArmorGridRepairTool? reapirTool = stack.Collectible.GetCollectibleInterface<IArmorGridRepairTool>();
+        if (reapirTool != null)
+        {
+            bool useRepairToolEfficiency = stack.Collectible.Attributes?["useRepairToolEfficiencyInGridRepair"].AsBool(true) ?? true;
+            if (useRepairToolEfficiency)
+            {
+                ingredientRepairValueMultiplier *= reapirTool.RepairEfficiency;
+            }
+        }
 
         foreach ((TagSet ingredientTags, float repairValue) in ingredientsRepairValuesByTags)
         {

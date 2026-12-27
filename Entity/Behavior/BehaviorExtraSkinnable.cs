@@ -286,7 +286,6 @@ namespace Vintagestory.GameContent
                 {
                     ICoreClientAPI capi = entity.Api as ICoreClientAPI;
 
-                    LoadedTexture texture = new LoadedTexture(capi);
                     foreach (var variant in part.Variants)
                     {
                         AssetLocation textureLoc;

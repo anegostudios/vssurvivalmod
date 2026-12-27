@@ -42,13 +42,12 @@ public class CollectibleBehaviorArmorBitStats : CollectibleBehavior
         return defaultModifiers;
     }
 
-    public virtual void GetStatModifiers(ItemStack stack, string slotCode, string layerCode, string carrierCode, out StatModifiers byItem, out StatModifiers bySlot, out int maxPieces)
+    public virtual void GetStatModifiers(ItemStack stack, string slotCode, string layerCode, string carrierCode, out StatModifiers byItem, out StatModifiers bySlot)
     {
         StatModifiers? byLayer = StatsByLayerCodeBySlotCode?.FirstByWildcardKey(layerCode)?.FirstByWildcardKey(slotCode)?.AsObject<StatModifiers>();
 
         bySlot = byLayer ?? StatsBySlotCode?.FirstByWildcardKey(slotCode)?.AsObject<StatModifiers>() ?? new();
-        byItem = TotalStats?.FirstByWildcardKey(carrierCode)?["statModifiers"]?.AsObject<StatModifiers>() ?? new();
-        maxPieces = TotalStats?.FirstByWildcardKey(carrierCode)?["maxBits"]?.AsInt(1) ?? 1;
+        byItem = TotalStats?.FirstByWildcardKey(carrierCode)?.AsObject<StatModifiers>() ?? new();
     }
 
 

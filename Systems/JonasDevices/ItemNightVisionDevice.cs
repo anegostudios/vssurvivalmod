@@ -6,20 +6,18 @@ using Vintagestory.API.Config;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Server;
 
-#nullable disable
-
 namespace Vintagestory.GameContent
 {
-
     public class ModSystemNightVision : ModSystem, IRenderer
     {
         public double RenderOrder => 0;
+
         public int RenderRange => 1;
 
-        //IInventory gearInv;
-        ICoreClientAPI capi;
-        ICoreServerAPI sapi;
-        EntityBehaviorPlayerInventory bh;
+        private ICoreClientAPI? capi;
+        private ICoreServerAPI? sapi;
+        private EntityBehaviorPlayerInventory? bh;
+        private double lastCheckTotalHours;
 
         public override bool ShouldLoad(EnumAppSide forSide) => true;
 
@@ -37,9 +35,10 @@ namespace Vintagestory.GameContent
             api.Event.RegisterGameTickListener(onTickServer1s, 1000, 200);
         }
 
-        double lastCheckTotalHours;
         private void onTickServer1s(float dt)
         {
+            if (sapi == null) return;
+
             double totalHours = sapi.World.Calendar.TotalHours;
             double hoursPassed = totalHours - lastCheckTotalHours;
 
@@ -51,9 +50,10 @@ namespace Vintagestory.GameContent
                     if (inv == null) continue;
 
                     var headArmorSlot = inv[(int)EnumCharacterDressType.ArmorHead];
-                    if (headArmorSlot.Itemstack?.Collectible is ItemNightvisiondevice invd)
+                    INightVisionDevice? invd = headArmorSlot?.Itemstack?.Collectible.GetCollectibleInterface<INightVisionDevice>();
+                    if (headArmorSlot != null && invd != null && invd.IsOn(headArmorSlot, plr.Entity))
                     {
-                        invd.AddFuelHours(headArmorSlot.Itemstack, -hoursPassed);
+                        invd.AddFuelHours(headArmorSlot, plr.Entity, -hoursPassed);
                         headArmorSlot.MarkDirty();
                     }
                 }
@@ -64,22 +64,20 @@ namespace Vintagestory.GameContent
 
         private void Event_LevelFinalize()
         {
-            //gearInv = capi.World.Player.Entity.GearInventory;
-            bh = capi.World.Player.Entity.GetBehavior<EntityBehaviorPlayerInventory>();
+            bh = capi?.World.Player.Entity.GetBehavior<EntityBehaviorPlayerInventory>();
         }
 
         public void OnRenderFrame(float deltaTime, EnumRenderStage stage)
         {
-            //if (gearInv == null) return;
-            if (bh?.Inventory == null) return;
+            if (bh?.Inventory == null || capi == null) return;
 
             var headSlot = bh.Inventory[(int)EnumCharacterDressType.ArmorHead];
             var stack = headSlot?.Itemstack;
-            var itemnvd = stack?.Collectible as ItemNightvisiondevice;
-            var fuelLeft = itemnvd == null ? 0 : itemnvd.GetFuelHours(stack);
+            var itemnvd = stack?.Collectible.GetCollectibleInterface<INightVisionDevice>();
 
-            if (itemnvd != null)
+            if (headSlot != null && itemnvd != null && itemnvd.IsOn(headSlot, capi.World.Player.Entity))
             {
+                var fuelLeft = itemnvd == null ? 0 : itemnvd.GetFuelHours(headSlot, capi.World.Player.Entity);
                 capi.Render.ShaderUniforms.NightVisionStrength = (float)GameMath.Clamp(fuelLeft * 20, 0, 0.8);
             }
             else
@@ -90,24 +88,44 @@ namespace Vintagestory.GameContent
 
     }
 
-    public class ItemNightvisiondevice : Item
+    public interface INightVisionDevice
+    {
+        double GetFuelHours(ItemSlot slot, EntityAgent? wearer);
+
+        void AddFuelHours(ItemSlot slot, EntityAgent? wearer, double fuelHours);
+
+        bool IsOn(ItemSlot slot, EntityAgent? wearer);
+    }
+
+    public class ItemNightvisiondevice : Item, INightVisionDevice
     {
         protected float fuelHoursCapacity = 24;
 
-        public double GetFuelHours(ItemStack stack)
+        public virtual double GetFuelHours(ItemSlot slot, EntityAgent? wearer)
         {
-            return Math.Max(0, stack.Attributes.GetDecimal("fuelHours"));
-        }
-        public void SetFuelHours(ItemStack stack, double fuelHours)
-        {
-            stack.Attributes.SetDouble("fuelHours", fuelHours);
-        }
-        public void AddFuelHours(ItemStack stack, double fuelHours)
-        {
-            stack.Attributes.SetDouble("fuelHours", Math.Max(0, fuelHours + GetFuelHours(stack)));
+            if (slot.Itemstack?.Attributes == null) return 0;
+
+            return Math.Max(0, slot.Itemstack.Attributes.GetDecimal("fuelHours"));
         }
 
-        public float GetStackFuel(ItemStack stack)
+        public virtual void SetFuelHours(ItemSlot slot, EntityAgent? wearer, double fuelHours)
+        {
+            slot.Itemstack?.Attributes?.SetDouble("fuelHours", fuelHours);
+        }
+
+        public virtual bool IsOn(ItemSlot slot, EntityAgent? wearer)
+        {
+            if (slot.Itemstack == null) return false;
+
+            return slot.Itemstack.ItemAttributes?["turnedOn"].AsBool(true) ?? true;
+        }
+
+        public virtual void AddFuelHours(ItemSlot slot, EntityAgent? wearer, double fuelHours)
+        {
+            slot.Itemstack?.Attributes?.SetDouble("fuelHours", Math.Max(0, fuelHours + GetFuelHours(slot, wearer)));
+        }
+
+        public virtual float GetStackFuel(ItemStack stack)
         {
             return stack.ItemAttributes?["nightVisionFuelHours"].AsFloat(0) ?? 0;
         }
@@ -126,13 +144,13 @@ namespace Vintagestory.GameContent
 
         public override void TryMergeStacks(ItemStackMergeOperation op)
         {
-            if (op.CurrentPriority == EnumMergePriority.DirectMerge)
+            if (op.CurrentPriority == EnumMergePriority.DirectMerge && op.SourceSlot.Itemstack != null)
             {
                 float fuel = GetStackFuel(op.SourceSlot.Itemstack);
-                double fuelHoursLeft = GetFuelHours(op.SinkSlot.Itemstack);
-                if (fuel > 0 && fuelHoursLeft + fuel/2 < fuelHoursCapacity)
+                double fuelHoursLeft = GetFuelHours(op.SinkSlot, op.ActingPlayer?.Entity);
+                if (fuel > 0 && fuelHoursLeft + fuel/2 < fuelHoursCapacity && op.SinkSlot.Itemstack != null)
                 {
-                    SetFuelHours(op.SinkSlot.Itemstack, fuel + fuelHoursLeft);
+                    SetFuelHours(op.SinkSlot, op.ActingPlayer?.Entity, fuel + fuelHoursLeft);
                     op.MovedQuantity = 1;
                     op.SourceSlot.TakeOut(1);
                     op.SinkSlot.MarkDirty();
@@ -146,18 +164,18 @@ namespace Vintagestory.GameContent
             }
         }
 
-
         public override void GetHeldItemInfo(ItemSlot inSlot, StringBuilder dsc, IWorldAccessor world, bool withDebugInfo)
         {
             base.GetHeldItemInfo(inSlot, dsc, world, withDebugInfo);
 
-            double fuelLeft = GetFuelHours(inSlot.Itemstack);
+            if (world is not IClientWorldAccessor clientWorld) return;
+
+            double fuelLeft = GetFuelHours(inSlot, clientWorld.Player.Entity);
             dsc.AppendLine(Lang.Get("Has fuel for {0:0.#} hours", fuelLeft));
             if (fuelLeft <= 0)
             {
                 dsc.AppendLine(Lang.Get("Add temporal gear to refuel"));
             }
         }
-
     }
 }

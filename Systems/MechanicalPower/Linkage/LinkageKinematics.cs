@@ -211,6 +211,7 @@ namespace Vintagestory.GameContent.Mechanics
         readonly bool outputReversed = outputReversed;
 
         public int Depth { get; } = (inputTransform?.Depth ?? 0) + 1;
+        public float MaxInputRatio { get; } = Math.Max(Math.Abs(inputRatio), inputTransform?.MaxInputRatio ?? 0);
 
         public double GetAngle(double networkAngle, float nodeRatio, bool nodeReversed)
         {

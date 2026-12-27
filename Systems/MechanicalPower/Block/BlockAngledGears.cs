@@ -37,6 +37,7 @@ namespace Vintagestory.GameContent.Mechanics
         }
 
         public BlockFacing[] Facings => facings;
+        public bool IsCageGear => doubled;
 
         public string AngledGearProfile { get; private set; }
         public string AngledGearPartnerProfile { get; private set; }
@@ -54,10 +55,9 @@ namespace Vintagestory.GameContent.Mechanics
             Cuboidf[] boxes = collision ? base.GetCollisionBoxes(blockAccessor, pos) : base.GetSelectionBoxes(blockAccessor, pos);
             if (!doubled || boxes?.Length == 0) return boxes;
 
-            BlockFacing gearFace = BlockFacing.FromFirstLetter(Orientation[0]);
-            Block principalBlock = blockAccessor.GetBlock(pos.AddCopy(gearFace.Opposite));
-            Cuboidf[] rimBoxes = BlockMPMultiblockGear.GetOrientedRimBoxes(principalBlock, collision);
+            Cuboidf[] rimBoxes = BlockMPMultiblockGear.GetOrientedRimBoxes(blockAccessor, pos.AddCopy(facings[1]), collision);
             if (rimBoxes == null) return boxes;
+            if (rimBoxes.Length == 0) return [boxes[0]];
 
             return [boxes[0], rimBoxes[0]];
         }

@@ -37,12 +37,14 @@ namespace Vintagestory.GameContent
         ICoreClientAPI capi;
 
         public bool AllowFireSpread;
+        public Block FireBlock => fireBlock;
 
         public float TimePassed
         {
             get { return startDuration - remainingBurnDuration; }
         }
 
+        public Action OnFireStarted;
         public Action<float> OnFireTick;
         public Action<bool> OnFireDeath;
         public ActionBoolReturn ShouldBurn;
@@ -210,6 +212,7 @@ namespace Vintagestory.GameContent
             }
 
             wsys = Api.ModLoader.GetModSystem<WeatherSystemBase>();
+            OnFireStarted?.Invoke();
 
             // To get the ambient sound engine to update quicker
             Api.World.BlockAccessor.MarkBlockDirty(Pos);
@@ -425,6 +428,8 @@ namespace Vintagestory.GameContent
             ;
         }
 
+        public bool CanBurn(BlockPos pos) => canBurn(pos);
+
         public override void FromTreeAttributes(ITreeAttribute tree, IWorldAccessor worldAccessForResolve)
         {
             base.FromTreeAttributes(tree, worldAccessForResolve);
@@ -467,8 +472,8 @@ namespace Vintagestory.GameContent
             tree.SetFloat("startDuration", startDuration);
             tree.SetBool("isBurning", IsBurning);
 
-            if (FirePos != null) { tree.SetInt("fireposX", FirePos.X); tree.SetInt("fireposY", FirePos.Y); tree.SetInt("fireposZ", FirePos.Z); }
-            if (FuelPos != null) { tree.SetInt("fuelposX", FuelPos.X); tree.SetInt("fuelposY", FuelPos.Y); tree.SetInt("fuelposZ", FuelPos.Z); }
+            if (FirePos != null) { tree.SetInt("fireposX", FirePos.X); tree.SetInt("fireposY", FirePos.InternalY); tree.SetInt("fireposZ", FirePos.Z); }
+            if (FuelPos != null) { tree.SetInt("fuelposX", FuelPos.X); tree.SetInt("fuelposY", FuelPos.InternalY); tree.SetInt("fuelposZ", FuelPos.Z); }
 
             if (startedByPlayerUid != null)
             {

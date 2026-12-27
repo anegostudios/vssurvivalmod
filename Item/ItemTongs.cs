@@ -54,7 +54,7 @@ namespace Vintagestory.GameContent
                 {
                     collobj.Attributes.Token[transformCode] = JToken.FromObject(ModelTransform.CreateFromTreeAttribute(tree));
                     tree.SetBool("preventDefault", true);
-                }                    
+                }
             }
         }
 
@@ -67,15 +67,14 @@ namespace Vintagestory.GameContent
         public void OnItemPickedUp(Entity byEntity, ItemStack stack = null)
         {
             var eplr = byEntity as EntityPlayer;
-            if (eplr == null) return;
 
-            if (eplr.Player is not IServerPlayer srvplr) return;
+            if (eplr?.Player is not IServerPlayer srvplr) return;
 
-            var hotbarslot = srvplr.InventoryManager.ActiveHotbarSlot;
-            var offhandslot = srvplr.InventoryManager.OffhandHotbarSlot;
+            var hotbarslot = eplr.RightHandItemSlot;
+            var offhandslot = eplr.LeftHandItemSlot;
 
             bool subDurability =
-               srvplr.InventoryManager.OffhandTool == EnumTool.Tongs // Must have tongs in off hand 
+               srvplr.InventoryManager.OffhandTool == EnumTool.Tongs // Must have tongs in off hand
                && (stack == null || stack.Equals(sapi.World, hotbarslot.Itemstack, GlobalConstants.IgnoredStackAttributes)) // stack must be in active hands
                && hotbarslot.Itemstack.Collectible.GetTemperature(sapi.World, hotbarslot.Itemstack) > GlobalConstants.TooHotToTouchTemperature // stack must be too hot to touch
            ;
@@ -128,7 +127,7 @@ namespace Vintagestory.GameContent
             {
                 foreach (var val in dict) val.Value.Dispose();
             }
-            
+
             base.OnUnloaded(api);
         }
 

@@ -24,7 +24,9 @@ namespace Vintagestory.GameContent
         private Vec4f outLineColorMul = new(1, 1, 1, 1);
         private SurvivalCoreSystem coreMod;
         private BlockEntityAnvil beAnvil;
-        private Vec4f glowRgb = new();
+
+        private Vec4f lightrgbs = new();
+        private Vec4f glowRgba = new();
 
 
 
@@ -63,13 +65,11 @@ namespace Vintagestory.GameContent
             Vec3d camPos = worldAccess.Player.Entity.CameraPos;
             int temp = (int)ingot.Collectible.GetTemperature(api.World, ingot);
 
-            Vec4f lightrgbs = worldAccess.BlockAccessor.GetLightRGBs(pos.X, pos.Y, pos.Z);
+            worldAccess.BlockAccessor.GetLightRGBs(pos.X, pos.InternalY, pos.Z, ref lightrgbs);
             int extraGlow = GameMath.Clamp((temp - 550) / 2, 0, 255);
-            float[] glowColor = ColorUtil.GetIncandescenceColorAsColor4f(temp);
-            glowRgb.R = glowColor[0];
-            glowRgb.G = glowColor[1];
-            glowRgb.B = glowColor[2];
-            glowRgb.A = extraGlow / 255f;
+
+            ColorUtil.GetIncandescenceColorAsColor4f(temp, ref glowRgba);
+            glowRgba.W = extraGlow / 255f;
 
             rpi.GlDisableCullFace();
 
@@ -83,13 +83,13 @@ namespace Vintagestory.GameContent
             prog.Uniform("fogDensityIn", rpi.FogDensity);
             prog.Uniform("rgbaTint", ColorUtil.WhiteArgbVec);
             prog.Uniform("rgbaLightIn", lightrgbs);
-            prog.Uniform("rgbaGlowIn", glowRgb);
+            prog.Uniform("rgbaGlowIn", glowRgba);
             prog.Uniform("extraGlow", extraGlow);
             prog.Uniform("tempGlowMode", 0);
 
             prog.UniformMatrix("modelMatrix", ModelMat
                 .Identity()
-                .Translate(pos.X - camPos.X, pos.Y - camPos.Y, pos.Z - camPos.Z)
+                .Translate(pos.X - camPos.X, pos.InternalY - camPos.Y, pos.Z - camPos.Z)
                 .Values
             );
             prog.UniformMatrix("viewMatrix", rpi.CameraMatrixOriginf);
@@ -132,8 +132,8 @@ namespace Vintagestory.GameContent
             IClientWorldAccessor worldAccess = api.World;
             EntityPos plrPos = worldAccess.Player.Entity.Pos;
             Vec3d camPos = worldAccess.Player.Entity.CameraPos;
-            ModelMat.Set(rpi.CameraMatrixOriginf).Translate(pos.X - camPos.X, pos.Y - camPos.Y, pos.Z - camPos.Z);
-            outLineColorMul.A = 1 - GameMath.Clamp((float)Math.Sqrt(plrPos.SquareDistanceTo(pos.X, pos.Y, pos.Z)) / 5 - 1f, 0, 1);
+            ModelMat.Set(rpi.CameraMatrixOriginf).Translate(pos.X - camPos.X, pos.InternalY - camPos.Y, pos.Z - camPos.Z);
+            outLineColorMul.A = 1 - GameMath.Clamp((float)Math.Sqrt(plrPos.SquareDistanceTo(pos.X, pos.InternalY, pos.Z)) / 5 - 1f, 0, 1);
 
             float linewidth = 2 * api.Settings.Float["wireframethickness"];
             rpi.LineWidth = linewidth;

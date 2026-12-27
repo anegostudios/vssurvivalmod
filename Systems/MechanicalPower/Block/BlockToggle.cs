@@ -29,7 +29,10 @@ namespace Vintagestory.GameContent.Mechanics
 
         public override bool HasMechPowerConnectorAt(IWorldAccessor world, BlockPos pos, BlockFacing face, BlockMPBase forBlock)
         {
-            return IsOrientedTo(face) && world.BlockAccessor.GetBlockEntity(pos)?.GetBehavior<BEBehaviorMPToggle>()?.HasToggle == true;
+            if (!IsOrientedTo(face)) return false;
+
+            BEBehaviorMPToggle toggle = world.BlockAccessor.GetBlockEntity(pos)?.GetBehavior<BEBehaviorMPToggle>();
+            return toggle?.HasToggle == true && toggle.HasCompatibleConnector(forBlock);
         }
 
         public override bool TryPlaceBlock(IWorldAccessor world, IPlayer byPlayer, ItemStack itemstack, BlockSelection blockSel, ref string failureCode)
@@ -79,6 +82,12 @@ namespace Vintagestory.GameContent.Mechanics
         {
             if (GetBEBehavior<BEBehaviorMPToggle>(blockSel.Position)?.TryInsertToggle(byPlayer) == true) return true;
             return base.OnBlockInteractStart(world, byPlayer, blockSel);
+        }
+
+        public override Cuboidf[] GetSelectionBoxes(IBlockAccessor blockAccessor, BlockPos pos)
+        {
+            Cuboidf[] boxes = base.GetSelectionBoxes(blockAccessor, pos);
+            return GetBEBehavior<BEBehaviorMPToggle>(pos)?.GetToggleSelectionBoxes(boxes) ?? boxes;
         }
 
         public override ItemStack[] GetDrops(IWorldAccessor world, BlockPos pos, IPlayer byPlayer, float dropQuantityMultiplier = 1f)

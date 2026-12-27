@@ -63,6 +63,7 @@ namespace Vintagestory.GameContent.Mechanics
         public ICoreAPI Api;
         // Scales every part's torque rating, 0 when parts never wear
         public float WearLimitScale { get; private set; }
+        public bool AllowMechanicalFireSpread { get; private set; }
 
         MechPowerData data = new MechPowerData();
         readonly Dictionary<BlockPos, BEBehaviorMPBase> devicesByPosition = [];
@@ -120,6 +121,26 @@ namespace Vintagestory.GameContent.Mechanics
             base.StartClientSide(api);
             this.capi = api;
 
+            smokeParticles = new SimpleParticleProperties(
+                2, 2,
+                ColorUtil.ToRgba(150, 40, 40, 40),
+                new Vec3d(),
+                new Vec3d(1, 0, 1),
+                new Vec3f(-1 / 32f, 0.1f, -1 / 32f),
+                new Vec3f(1 / 32f, 0.1f, 1 / 32f),
+                2f,
+                -0.025f / 4,
+                0.2f,
+                1f,
+                EnumParticleModel.Quad
+            );
+
+            smokeParticles.SizeEvolve = new EvolvingNatFloat(EnumTransformFunction.LINEAR, -0.25f);
+            smokeParticles.SelfPropelled = true;
+            smokeParticles.AddPos.Set(1, 0, 1);
+
+            smokeParticles.OpacityEvolve = EvolvingNatFloat.create(EnumTransformFunction.QUADRATIC, -15);
+
             api.Event.BlockTexturesLoaded += onLoaded;
             api.Event.ReloadTextures += () =>
             {
@@ -144,6 +165,21 @@ namespace Vintagestory.GameContent.Mechanics
                 .EndSubCommand();
             api.Event.RegisterGameTickListener(updateLoadHighlights, 500);
             api.Event.RegisterGameTickListener(updateStrainWarnings, 500);
+        }
+
+        public void SpawnHeatSmoke(BlockPos pos, float intensity)
+        {
+            smokeParticles.MinQuantity = 0.1f + 1.4f * intensity;
+            smokeParticles.AddQuantity = 0.2f + 1.6f * intensity;
+            int gray = (int)(180 - 120 * intensity);
+            smokeParticles.Color = ColorUtil.ToRgba((int)(40 + 130 * intensity), gray, gray, gray);
+            smokeParticles.MinSize = 0.2f + 0.25f * intensity;
+            smokeParticles.MaxSize = 0.5f + 0.7f * intensity;
+            smokeParticles.MinVelocity.Y = 0.04f + 0.12f * intensity;
+            smokeParticles.AddVelocity.Y = 0.04f + 0.12f * intensity;
+            smokeParticles.MinPos.Set(pos.X, pos.InternalY, pos.Z);
+            smokeParticles.AddPos.Set(1, 1, 1);
+            capi.World.SpawnParticles(smokeParticles);
         }
 
         void updateStrainWarnings(float dt)
@@ -184,28 +220,6 @@ namespace Vintagestory.GameContent.Mechanics
 
             api.Event.SaveGameLoaded += Event_SaveGameLoaded;
             api.Event.ChunkDirty += Event_ChunkDirty;
-
-            smokeParticles = new SimpleParticleProperties(
-                2, 2,
-                ColorUtil.ToRgba(150, 40, 40, 40),
-                new Vec3d(),
-                new Vec3d(1, 0, 1),
-                new Vec3f(-1 / 32f, 0.1f, -1 / 32f),
-                new Vec3f(1 / 32f, 0.1f, 1 / 32f),
-                2f,
-                -0.025f / 4,
-                0.2f,
-                1f,
-                EnumParticleModel.Quad
-            );
-
-            smokeParticles.SizeEvolve = new EvolvingNatFloat(EnumTransformFunction.LINEAR, -0.25f);
-            smokeParticles.SelfPropelled = true;
-            smokeParticles.AddPos.Set(1, 0, 1);
-
-            smokeParticles.MinQuantity = 0.25f;
-            smokeParticles.OpacityEvolve = EvolvingNatFloat.create(EnumTransformFunction.QUADRATIC, -15);
-            smokeParticles.AddQuantity = 0;
         }
 
 
@@ -219,39 +233,6 @@ namespace Vintagestory.GameContent.Mechanics
                 if (network.fullyLoaded && network.nodes.Count > 0)
                 {
                     network.ServerTick(dt, data.tickNumber);
-
-                    if ((data.tickNumber % 10) == 0)
-                    {
-                        var speed = network.Speed;
-                        foreach (IMechanicalPowerNode powerNode in network.nodes.Values)
-                        {
-                            var nodespeed = Math.Abs(powerNode is ILinkageProducer producer
-                                ? producer.LinkageSpeed
-                                : speed * (powerNode is BEBehaviorMPBase behavior ? behavior.EffectiveGearedRatio : powerNode.GearedRatio));
-                            if (nodespeed > 4.5)
-                            {
-                                var pos = powerNode.GetPosition();
-                                smokeParticles.MinPos.Set(pos.X, pos.Y, pos.Z);
-                                smokeParticles.AddPos.Set(1, 1, 1);
-                                sapi.World.SpawnParticles(smokeParticles);
-                                if (nodespeed > 5.5)
-                                {
-                                    powerNode.OverheatValue = Math.Min(1.1f, powerNode.OverheatValue + (nodespeed - 2.5f) / 10f);
-                                }
-                            } else
-                            {
-                                powerNode.OverheatValue = Math.Max(0, powerNode.OverheatValue + (nodespeed - 2.5f) / 10f);
-                            }
-
-                            if (powerNode.OverheatValue > 1 && sapi.World.Rand.NextDouble() < 0.03)
-                            {
-                                var pos = powerNode.GetPosition();
-                                // Disabled until stable
-                                // sapi.World.BlockAccessor.GetBlock(pos).GetBEBehavior<BEBehaviorBurning>(pos)?.OnFirePlaced(pos, pos, null, false);
-                            }
-                        }
-                    }
-
                 }
             }
 
@@ -299,12 +280,14 @@ namespace Vintagestory.GameContent.Mechanics
         // Read once, so changing the world setting needs a reload
         void loadWearLimitScale()
         {
-            WearLimitScale = Api.World.Config.GetString("mechanicalWearAndTear", "forgiving") switch
+            string mode = Api.World.Config.GetString("mechanicalWearAndTear", "forgiving");
+            WearLimitScale = mode switch
             {
                 "off" => 0,
                 "realistic" => 0.75f,
                 _ => 1
             };
+            AllowMechanicalFireSpread = mode == "realistic" && Api.World.Config.GetBool("allowFireSpread");
         }
 
         internal void OnNodeRemoved(IMechanicalPowerDevice device)

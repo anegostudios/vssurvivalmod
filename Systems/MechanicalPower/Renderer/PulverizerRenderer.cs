@@ -20,7 +20,6 @@ namespace Vintagestory.GameContent.Mechanics
         readonly Vec3f rotation;
         readonly Vec3f axisCenter = new Vec3f(0.5f, 0.5f, 0.5f);
         readonly float[] lightAndTransform = new float[InstanceDataSize];
-        readonly Vec2f materialUvOffset = new();
 
         public Size2i AtlasSize => capi.BlockTextureAtlas.Size;
 
@@ -43,31 +42,16 @@ namespace Vintagestory.GameContent.Mechanics
         public PulverizerRenderer(ICoreClientAPI capi, MechanicalPowerMod mechanicalPowerMod, Block textureSoureBlock, CompositeShape shapeLoc) : base(capi, mechanicalPowerMod)
         {
             this.textureSourceBlock = textureSoureBlock;
-            rotation = new Vec3f(shapeLoc.rotateX, shapeLoc.rotateY + 90F, shapeLoc.rotateZ);
+            rotation = new Vec3f(shapeLoc.rotateX, ((BlockPulverizer)textureSoureBlock).FrameRotationY, shapeLoc.rotateZ);
             texSource = capi.Tesselator.GetTextureSource(textureSoureBlock);
         }
         
-        static MechanicalMaterialProperties getPartMaterial(CollectibleObject part)
-        {
-            return part.GetCollectibleBehavior<CollectibleBehaviorMechanicalMaterial>(true)?.MaterialProperties;
-        }
-
-        MaterialMeshPool getTogglePool(ItemStack toggle)
-        {
-            if (togglePools.TryGetValue(toggle.Collectible, out MaterialMeshPool pool)) return pool;
-
-            pool = createMaterialMeshPool(textureSourceBlock, capi.TesselatorManager.GetCachedShape(((Item)toggle.Collectible).Shape.Base), rotation, materialProperties: getPartMaterial(toggle.Collectible));
-            togglePools[toggle.Collectible] = pool;
-            return pool;
-        }
-
         MaterialMeshPool getPounderPool(Dictionary<(CollectibleObject, int), MaterialMeshPool> pools, string side, ItemStack pounder, int metalIndex)
         {
             if (pools.TryGetValue((pounder.Collectible, metalIndex), out MaterialMeshPool pool)) return pool;
 
-            string shapeCode = pounder.Collectible.Attributes?["pulverizerShapes"][side].AsString()
-                               ?? throw new InvalidOperationException($"Pounder {pounder.Collectible.Code} has no pulverizerShapes {side} shape");
-            Shape shape = API.Common.Shape.TryGet(capi, AssetLocation.Create(shapeCode, pounder.Collectible.Code.Domain).WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json"));
+            AssetLocation path = PulverizerPounder.GetShape(pounder, side);
+            Shape shape = API.Common.Shape.TryGet(capi, path.WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json"));
 
             // The caps faces resolve their metal through this texture source.
             metal = metals[metalIndex];
@@ -76,100 +60,27 @@ namespace Vintagestory.GameContent.Mechanics
             return pool;
         }
 
-        void addInstance(MaterialMeshPool pool, ItemStack part)
+        protected override void UpdateLightAndTransformMatrix(int index, Vec3f distToCamera, float angle, IMechanicalPowerRenderable dev)
         {
-            MechanicalMaterialProperties materialProperties = getPartMaterial(part.Collectible);
-            foreach (var piece in pool.Pieces)
+            var behavior = (BEBehaviorMPPulverizer)dev;
+            BEPulverizer pulverizer = behavior.bepu;
+            if (pulverizer.ToggleStack != null)
             {
-                materialUvOffset.X = materialUvOffset.Y = 0;
-                if (piece.MaterialTextureCode != null) materialProperties?.GetMaterialUvOffset(capi, part, piece.MaterialTextureCode, materialUvOffset);
-                setMaterialInstance(piece.Floats.Values, pool.Count, lightAndTransform, materialUvOffset);
-            }
-            pool.Count++;
-        }
-
-        protected override void UpdateLightAndTransformMatrix(int index, Vec3f distToCamera, float rotation, IMechanicalPowerRenderable dev)
-        {
-            BEBehaviorMPPulverizer bhpu = dev as BEBehaviorMPPulverizer;
-
-            float rot = bhpu.bepu.ToggleStack != null ? dev.AngleRad : 0;
-            float axX = -Math.Abs(dev.AxisSign[0]);
-            float axZ = -Math.Abs(dev.AxisSign[2]);
-
-            // Axle
-            if (bhpu.bepu.ToggleStack != null)
-            {
-                float rotX = rot * axX;
-                float rotZ = rot * axZ;
-                UpdateLightAndTransformMatrix(lightAndTransform, 0, distToCamera, dev.LightRgba, rotX, rotZ, axisCenter, 0f);
-                addInstance(getTogglePool(bhpu.bepu.ToggleStack), bhpu.bepu.ToggleStack);
+                UpdateLightAndTransformMatrix(lightAndTransform, 0, distToCamera, dev.LightRgba, angle * dev.AxisSign[0], angle * dev.AxisSign[2], axisCenter, 0f);
+                addPartInstance(getPartMeshPool(togglePools, textureSourceBlock, pulverizer.ToggleStack, this.rotation), pulverizer.ToggleStack, lightAndTransform);
             }
 
-            //if ((dev.Block as BlockPulverizer).InvertPoundersOnRender) rot = -rot; - creates inverted animation. This should instead rather cause tons of resistance 
-            if (bhpu.IsRotationReversed()) rot = -rot;
-
-            // Pounder-left
-            int metalIndexLeft = bhpu.bepu.CapMetalIndexL;
-            if (bhpu.bepu.LeftPounderStack != null && metalIndexLeft >= 0)
+            if (pulverizer.LeftPounderStack != null && pulverizer.CapMetalIndexL >= 0)
             {
-                bool leftEmpty = bhpu.bepu.Inventory[1].Empty;
-
-                float progress = GetProgress(bhpu.bepu.ToggleStack != null ? rot - 0.45f + GameMath.PIHALF / 2f : 0f, 0f);
-                UpdateLightAndTransformMatrix(lightAndTransform, 0, distToCamera, dev.LightRgba, 0f, 0f, axisCenter, Math.Max(progress / 6f + 0.0071f, leftEmpty ? -1 : 1 / 32f));
-                addInstance(getPounderPool(lPounderPools, "left", bhpu.bepu.LeftPounderStack, metalIndexLeft), bhpu.bepu.LeftPounderStack);
-
-                if (progress < bhpu.prevProgressLeft && progress < 0.25f)
-                {
-                    if (bhpu.leftDir == 1)
-                    {
-                        bhpu.OnClientSideImpact(false);
-                    }
-                    bhpu.leftDir = -1;
-                }
-                else bhpu.leftDir = 1;
-                bhpu.prevProgressLeft = progress;
+                UpdateLightAndTransformMatrix(lightAndTransform, 0, distToCamera, dev.LightRgba, 0f, 0f, axisCenter, (float)behavior.LeftHeight);
+                addPartInstance(getPounderPool(lPounderPools, "left", pulverizer.LeftPounderStack, pulverizer.CapMetalIndexL), pulverizer.LeftPounderStack, lightAndTransform);
             }
 
-
-            // Pounder-right
-            int metalIndexRight = bhpu.bepu.CapMetalIndexR;
-            if (bhpu.bepu.RightPounderStack != null && metalIndexRight >= 0)
+            if (pulverizer.RightPounderStack != null && pulverizer.CapMetalIndexR >= 0)
             {
-                bool rightEmpty = bhpu.bepu.Inventory[0].Empty;
-
-                float progress = GetProgress(bhpu.bepu.ToggleStack != null ? rot - 0.45f : 0f, 0f);
-                UpdateLightAndTransformMatrix(lightAndTransform, 0, distToCamera, dev.LightRgba, 0f, 0f, axisCenter, Math.Max(progress / 6f + 0.0071f, rightEmpty ? -1 : 1 / 32f));
-                addInstance(getPounderPool(rPounderPools, "right", bhpu.bepu.RightPounderStack, metalIndexRight), bhpu.bepu.RightPounderStack);
-
-                if (progress < bhpu.prevProgressRight && progress < 0.25f)
-                {
-                    if (bhpu.rightDir == 1)
-                    {
-                        bhpu.OnClientSideImpact(true);
-                    }
-                    bhpu.rightDir = -1;
-                }
-                else bhpu.rightDir = 1;
-                bhpu.prevProgressRight = progress;
+                UpdateLightAndTransformMatrix(lightAndTransform, 0, distToCamera, dev.LightRgba, 0f, 0f, axisCenter, (float)behavior.RightHeight);
+                addPartInstance(getPounderPool(rPounderPools, "right", pulverizer.RightPounderStack, pulverizer.CapMetalIndexR), pulverizer.RightPounderStack, lightAndTransform);
             }
-        }
-
-        /// <summary>
-        /// Calculate pounder vertical motion from axle angle
-        /// </summary>
-        private float GetProgress(float rot, float offset)
-        {
-            float progress = (rot % GameMath.PIHALF) / GameMath.PIHALF;
-            if (progress < 0f) progress += 1f;
-            progress = 0.6355f * (float) Math.Atan(2.2f * progress - 1.2f) + 0.5f;   //give it a bit of a curve to reflect the toggle motion
-            if (progress > 0.9f)
-            {
-                //drop it in 0.1 progress, accelerate in a parabola
-                progress = 2.7f - 3 * progress;
-                progress = 0.9f - progress * progress * 10f;
-            }
-            if (progress < 0f) progress = 0f;
-            return progress;
         }
 
         /// <summary>

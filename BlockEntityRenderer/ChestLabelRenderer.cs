@@ -33,7 +33,7 @@ namespace Vintagestory.GameContent
             IRenderAPI rpi = api.Render;
             Vec3d camPos = api.World.Player.Entity.CameraPos;
 
-            if (camPos.SquareDistanceTo(pos.X, pos.Y, pos.Z) > 20 * 20) return;
+            if (camPos.SquareDistanceTo(pos.X, pos.InternalY, pos.Z) > 20 * 20) return;
 
             rpi.GlToggleBlend(true, EnumBlendMode.PremultipliedAlpha);
             var prog = progCached;
@@ -50,14 +50,17 @@ namespace Vintagestory.GameContent
                 prog.SsaoAttn = 0;
                 prog.AlphaTest = 0.05f;
                 prog.OverlayOpacity = 0;
+            } else
+            {
+                api.World.BlockAccessor.GetLightRGBs(pos.X, pos.InternalY, pos.Z, ref lightrgbs);
+                prog.RgbaLightIn = lightrgbs;
             }
 
-            prog.RgbaLightIn = api.World.BlockAccessor.GetLightRGBs(pos);
             prog.AddRenderFlags = 0;
             prog.Tex2D = loadedTexture.TextureId;
             prog.ModelMatrix = ModelMat
                 .Identity()
-                .Translate(pos.X + 0.5f - camPos.X, pos.Y + 0.5f - camPos.Y, pos.Z + 0.5f - camPos.Z)
+                .Translate(pos.X + 0.5f - camPos.X, pos.InternalY - camPos.Y + 0.5f, pos.Z + 0.5f - camPos.Z)
                 .RotateY(rotY + GameMath.PI)
                 .Translate(-0.5f, -0.5, -0.5f)
                 .Translate(0.5f, 0.35f, 1 / 16f + 0.03f)

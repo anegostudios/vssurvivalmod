@@ -542,6 +542,7 @@ namespace Vintagestory.GameContent
 
             api.RegisterBlockClass("BlockClutch", typeof(BlockClutch));
             api.RegisterBlockClass("BlockTransmission", typeof(BlockTransmission));
+            api.RegisterBlockClass("BlockInlineClutch", typeof(BlockInlineClutch));
             api.RegisterBlockClass("BlockBrake", typeof(BlockBrake));
             api.RegisterBlockClass("BlockBrakeFrame", typeof(BlockBrakeFrame));
             api.RegisterBlockClass("BlockAxleAttachmentAssembly", typeof(BlockAxleAttachmentAssembly));
@@ -799,6 +800,7 @@ namespace Vintagestory.GameContent
             api.RegisterCollectibleBehaviorClass("CombinedWearable", typeof(CollectibleBehaviorCombinedWearable));
             api.RegisterCollectibleBehaviorClass("CombinedWearableInventoryShape", typeof(CollectibleBehaviorCombinedInventoryShape));
             api.RegisterCollectibleBehaviorClass("CombinedWearableItemName", typeof(CollectibleBehaviorCombinedItemName));
+            api.RegisterCollectibleBehaviorClass("ArmorBitItemName", typeof(CollectibleBehaviorArmorBitItemName));
             api.RegisterCollectibleBehaviorClass("CombinedWearableStats", typeof(CollectibleBehaviorCombinedStats));
             api.RegisterCollectibleBehaviorClass("CombinedWearableArmor", typeof(CollectibleBehaviorCombinedArmor));
             api.RegisterCollectibleBehaviorClass("ArmorBitStats", typeof(CollectibleBehaviorArmorBitStats));
@@ -808,6 +810,7 @@ namespace Vintagestory.GameContent
             api.RegisterCollectibleBehaviorClass("DropOnBreak", typeof(CollectibleBehaviorDropOnBreak));
             api.RegisterCollectibleBehaviorClass("TypedTexture", typeof(CollectibleBehaviorTypedTexture));
             api.RegisterCollectibleBehaviorClass("MechanicalMaterial", typeof(CollectibleBehaviorMechanicalMaterial));
+            api.RegisterCollectibleBehaviorClass("ToolMaterial", typeof(CollectibleBehaviorToolMaterial));
             api.RegisterCollectibleBehaviorClass("WaterWheelHub", typeof(CollectibleBehaviorWaterWheelHub));
             api.RegisterCollectibleBehaviorClass("Ammunition", typeof(CollectibleBehaviorAmmunition));
             api.RegisterCollectibleBehaviorClass("ArmorRepairTool", typeof(CollectibleBehaviorArmorRepairTool));
@@ -821,6 +824,8 @@ namespace Vintagestory.GameContent
             api.RegisterCollectibleBehaviorClass("PlaceableEntity", typeof(CollectibleBehaviorPlaceableEntity));
             api.RegisterCollectibleBehaviorClass("Repairable", typeof(CollectibleBehaviorRepairable));
             api.RegisterCollectibleBehaviorClass("AttachableShapeTexturesFromAttributes", typeof(CollectibleBehaviorAttachableShapeTexturesFromAttributes));
+            api.RegisterCollectibleBehaviorClass("ArmorUnlockTool", typeof(CollectibleBehaviorArmorUnlockTool));
+            api.RegisterCollectibleBehaviorClass("PropertiesFromAttributes", typeof(CollectibleBehaviorPropertiesFromAttributes));
         }
 
 

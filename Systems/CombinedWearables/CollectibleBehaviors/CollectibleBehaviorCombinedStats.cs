@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Text;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
-using Vintagestory.API.Util;
 
 
 namespace Vintagestory.GameContent;
@@ -66,55 +65,29 @@ public class CollectibleBehaviorCombinedStats : CollectibleBehavior, IWearableSt
 
         if (combinedWearable == null) return result;
 
-        int attributesHash = combinedWearable.GetBitsCacheKey(slot.Itemstack);
-        if (statModifiersCache.TryGetValue(attributesHash, out StatModifiers? cachedResult))
+        int cacheKey = combinedWearable.GetBitsCacheKey(slot.Itemstack);
+        if (statModifiersCache.TryGetValue(cacheKey, out StatModifiers? cachedResult))
         {
             return cachedResult;
         }
 
-        Dictionary<string, int> piecesCount = [];
-        IEnumerable<WearableBitEntry> pieces = combinedWearable.RetrieveBits(slot.Itemstack);
-        foreach (WearableBitEntry entry in pieces)
-        {
-            string code = entry.Stack.Collectible.Code;
+        IEnumerable<WearableBitEntry> bits = combinedWearable.RetrieveBits(slot.Itemstack);
 
-            if (piecesCount.TryGetValue(code, out int pieceCount))
-            {
-                piecesCount[code] += 1;
-                pieceCount++;
-            }
-            else
-            {
-                piecesCount[code] = 1;
-                pieceCount = 1;
-            }
-        }
-
-        foreach (WearableBitEntry entry in pieces)
+        foreach (WearableBitEntry bit in bits)
         {
-            if (entry.Stack.Collectible?.GetCollectibleBehavior<CollectibleBehaviorArmorBitStats>(true) is not CollectibleBehaviorArmorBitStats bitStatsProvider) continue;
+            if (bit.Stack.Collectible?.GetCollectibleBehavior<CollectibleBehaviorArmorBitStats>(true) is not CollectibleBehaviorArmorBitStats bitStatsProvider) continue;
 
             string carrierCode = slot.Itemstack.Collectible.Code;
 
-            bitStatsProvider.GetStatModifiers(entry.Stack, entry.SlotCode, entry.LayerCode, carrierCode, out StatModifiers totalModifiers, out StatModifiers statsBySlotCode, out int maxPieces);
+            bitStatsProvider.GetStatModifiers(bit.Stack, bit.SlotCode, bit.LayerCode, carrierCode, out StatModifiers totalModifiers, out StatModifiers statsBySlotCode);
 
-            bool broken = entry.Stack.Collectible.GetRemainingDurability(entry.Stack) == 0;
+            bool broken = bit.Stack.Collectible.GetRemainingDurability(bit.Stack) == 0;
 
             result.AddFrom(statsBySlotCode, broken);
-
-            string pieceCode = entry.Stack.Collectible.Code;
-
-            if (!piecesCount.ContainsKey(pieceCode)) continue;
-            int piecesNumber = piecesCount[pieceCode];
-            piecesCount.Remove(pieceCode);
-
-            float totalStatsFraction = (float)Math.Min(piecesNumber, maxPieces) / maxPieces;
-            if (maxPieces == 0) totalStatsFraction = 1;
-
-            result.AddFrom(totalModifiers, broken, multiplier: totalStatsFraction);
+            result.AddFrom(totalModifiers, broken, multiplier: bit.HitChance);
         }
 
-        statModifiersCache[attributesHash] = result;
+        statModifiersCache[cacheKey] = result;
 
         return result;
     }

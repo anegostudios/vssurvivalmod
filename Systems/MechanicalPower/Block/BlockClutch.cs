@@ -19,6 +19,8 @@ namespace Vintagestory.GameContent.Mechanics
         {
             MaterialProperties = MechanicalMaterialProperties.Load(api, this, Textures);
             base.OnLoaded(api);
+
+            MaterialProperties?.AddAllTypesToCreativeInventory(api);
         }
 
         public override void OnUnloaded(ICoreAPI api)
@@ -72,7 +74,7 @@ namespace Vintagestory.GameContent.Mechanics
 
         static bool isClutchableBlock(IBlockAccessor blockAccessor, BlockPos pos)
         {
-            if (blockAccessor.GetBlock(pos) is BlockTransmission) return true;
+            if (blockAccessor.GetBlock(pos) is BlockTransmission and not BlockInlineClutch) return true;
             return blockAccessor.GetBlockEntity(pos)?.GetBehavior<BEBehaviorMPAngledGears>()?.IsCollinearHub == true;
         }
 

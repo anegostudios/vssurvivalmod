@@ -76,6 +76,7 @@ namespace Vintagestory.GameContent
 
         public override string CategoryCode => "stack";
         public override bool IsDuplicate => false;
+        public override bool IsCraftable => true;
 
         public GuiHandbookMealRecipePage(ICoreClientAPI capi, CookingRecipe recipe, int slots = 4, bool isPie = false)
         {

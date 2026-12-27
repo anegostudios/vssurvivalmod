@@ -31,6 +31,8 @@ namespace Vintagestory.GameContent
         public override string CategoryCode => "stack";
         public override bool IsDuplicate => isDuplicate;
         private bool isDuplicate;
+        public override bool IsCraftable => isCraftable;
+        private bool isCraftable;
 
         public GuiHandbookItemStackPage(ICoreClientAPI capi, ItemStack stack)
         {
@@ -40,9 +42,18 @@ namespace Vintagestory.GameContent
 
             TextCacheTitle = stack.GetName().ToSearchFriendly();
             TextCacheAll = (stack.GetName() + " " + stack.GetDescription(capi.World, dummySlot, false)).ToSearchFriendly();
-            isDuplicate = stack.Collectible.Attributes?["handbook"]?["isDuplicate"].AsBool(false) == true;
 
-            searchWeightOffset = stack.Collectible.Attributes?["handbook"]?["searchWeightOffset"].AsFloat(0) ?? 0;
+            var handbookAttr = stack.ItemAttributes?["handbook"];
+            if (handbookAttr == null) return;
+            isDuplicate = handbookAttr["isDuplicate"].AsBool();
+            searchWeightOffset = handbookAttr["searchWeightOffset"].AsFloat();
+        }
+
+        public void LoadCraftableInformation(ICoreClientAPI capi)
+        {
+            var handbookAttr = Stack.ItemAttributes?["handbook"];
+            if (handbookAttr?["isCraftable"].Exists == true) isCraftable = handbookAttr.IsTrue("isCraftable");
+            else isCraftable |= ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookrecipeoutputstacks").Contains(cStack => cStack.Equals(capi.World, Stack, GlobalConstants.IgnoredStackAttributes));
         }
 
         public static string PageCodeForStack(ItemStack stack)

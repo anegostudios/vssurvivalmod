@@ -142,7 +142,8 @@ namespace Vintagestory.GameContent
                     var meta = new AnimationMetaData() { Animation = "teleport", Code = "teleport", AnimationSpeed = 1, EaseInSpeed = 1, EaseOutSpeed = 2, Weight = 1, BlendMode = EnumAnimationBlendMode.Add };
                     animUtil.StartAnimation(meta);
                 }
-                animUtil.StartAnimation(new AnimationMetaData() { Animation = "deploy", Code = "deploy", AnimationSpeed = 1.25f, EaseInSpeed = 2, EaseOutSpeed = 30, Weight = 1, BlendMode = EnumAnimationBlendMode.Add });
+
+                animUtil.StartAnimation(new AnimationMetaData() { Animation = "deploy", Code = "deploy", AnimationSpeed = 1.25f, EaseInSpeed = 2, EaseOutSpeed = 30, Weight = 1, BlendMode = EnumAnimationBlendMode.Average });
             }
             else
             {
@@ -247,6 +248,7 @@ namespace Vintagestory.GameContent
                     HasFuel = true;
                     if (Api.Side == EnumAppSide.Server) slot.TakeOut(1);
                     (Api as ICoreClientAPI)?.World.Player.TriggerFpAnimation(EnumHandInteract.HeldItemInteract);
+                    Api.World.PlaySoundAt(new AssetLocation("sounds/effect/latch"), Pos, -0.25, byPlayer, true, 16);
                     MarkDirty(true);
                 }
 

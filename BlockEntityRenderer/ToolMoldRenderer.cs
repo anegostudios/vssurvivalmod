@@ -96,7 +96,7 @@ namespace Vintagestory.GameContent
             }
 
 
-            Vec4f lightrgbs = api.World.BlockAccessor.GetLightRGBs(pos.X, pos.Y, pos.Z);
+            Vec4f lightrgbs = api.World.BlockAccessor.GetLightRGBs(pos.X, pos.InternalY, pos.Z);
             float[] glowColor = ColorUtil.GetIncandescenceColorAsColor4f((int)Temperature);
             int extraGlow = (int)GameMath.Clamp((Temperature - 550) / 2, 0, 255);
 
@@ -112,7 +112,7 @@ namespace Vintagestory.GameContent
 
             prog.ModelMatrix = ModelMat
                 .Identity()
-                .Translate(pos.X - camPos.X, pos.Y - camPos.Y, pos.Z - camPos.Z)
+                .Translate(pos.X - camPos.X, pos.InternalY - camPos.Y, pos.Z - camPos.Z)
                 .Translate(0.5f, 0f, 0.5f)
                 .RotateY(entity.MeshAngle)
                 .Translate(-0.5f, 0f, -0.5f)

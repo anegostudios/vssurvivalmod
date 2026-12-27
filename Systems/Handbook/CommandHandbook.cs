@@ -320,7 +320,7 @@ namespace Vintagestory.GameContent
             if (target.StartsWithOrdinal("tab-"))
             {
                 if (!dialog.IsOpened()) dialog.TryOpen();
-                dialog.selectTab(target.Substring(4));
+                dialog.SelectTab(target.Substring(4));
                 return;
             }
 

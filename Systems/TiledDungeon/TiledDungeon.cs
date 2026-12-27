@@ -120,20 +120,34 @@ namespace Vintagestory.ServerMods
             if (surface != null)
             {
                 var asset = api.Assets.GetManyInCategory("worldgen", "dungeontiles/" + surface + ".json").FirstOrDefault();
-                Surface = WorldGenStructureBase.LoadSchematic<BlockSchematicPartial>(api, asset, blockLayerConfig, structureConfig, null, 0, true);
-                if (!TilesByCode.TryAdd(surface, new DungeonTile() { ResolvedSchematics = new[] { Surface }, Code = surface }))
+                if (asset == null)
                 {
-                    api.Logger.Error($"Dungeon {Code} has a surface with duplicate tile code: {surface}. Tile will be skipped.");
+                    api.Logger.Error($"Dungeon {Code} defines a surface schematic but the file does not exist.");
+                }
+                else
+                {
+                    Surface = WorldGenStructureBase.LoadSchematic<BlockSchematicPartial>(api, asset, blockLayerConfig, structureConfig, null, 0, true);
+                    if (!TilesByCode.TryAdd(surface, new DungeonTile() { ResolvedSchematics = new[] { Surface }, Code = surface }))
+                    {
+                        api.Logger.Error($"Dungeon {Code} has a surface with duplicate tile code: {surface}. Tile will be skipped.");
+                    }
                 }
             }
 
             if (start != null)
             {
                 var assetStart = api.Assets.GetManyInCategory("worldgen", "dungeontiles/" + start + ".json").FirstOrDefault();
-                Start = WorldGenStructureBase.LoadSchematic<BlockSchematicPartial>(api, assetStart, blockLayerConfig, structureConfig, null, 0, true);
-                if (!TilesByCode.TryAdd(start, new DungeonTile() { ResolvedSchematics = new[] { Start }, Code = start }))
+                if (assetStart == null)
                 {
-                    api.Logger.Error($"Dungeon {Code} has a start with duplicate tile code: {start}. Tile will be skipped.");
+                    api.Logger.Error($"Dungeon {Code} defines a start schematic but the file does not exist.");
+                }
+                else
+                {                    
+                    Start = WorldGenStructureBase.LoadSchematic<BlockSchematicPartial>(api, assetStart, blockLayerConfig, structureConfig, null, 0, true);
+                    if (!TilesByCode.TryAdd(start, new DungeonTile() { ResolvedSchematics = new[] { Start }, Code = start }))
+                    {
+                        api.Logger.Error($"Dungeon {Code} has a start with duplicate tile code: {start}. Tile will be skipped.");
+                    }
                 }
             }
 

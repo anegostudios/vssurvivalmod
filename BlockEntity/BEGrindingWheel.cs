@@ -330,6 +330,17 @@ namespace Vintagestory.GameContent
 
         public ItemStack GetGrindstoneStack() => HasGrindstone ? grindstoneStack.Clone() : null;
 
+        public ItemStack RemoveGrindstone()
+        {
+            ItemStack stack = GetGrindstoneStack();
+            if (stack == null) return null;
+
+            grindstoneStack = null;
+            mechanicalPower?.RefreshComponents();
+            MarkDirty(true);
+            return stack;
+        }
+
         public string GetGrindstoneMaterial() => HasGrindstone && grindstoneStack.Collectible.Variant.TryGetValue("stone", out string stone) ? stone : null;
 
         public override void FromTreeAttributes(ITreeAttribute tree, IWorldAccessor worldAccessForResolve)

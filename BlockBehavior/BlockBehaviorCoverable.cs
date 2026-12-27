@@ -28,21 +28,15 @@ namespace Vintagestory.GameContent.Mechanics
         public override bool OnBlockInteractStart(IWorldAccessor world, IPlayer byPlayer, BlockSelection blockSel, ref EnumHandling handling)
         {
             var hslot = byPlayer.InventoryManager.ActiveHotbarSlot;
-            if (byPlayer.Entity.Controls.CtrlKey && byPlayer.InventoryManager.OffhandHotbarSlot.Itemstack?.Collectible.GetTool(byPlayer.InventoryManager.OffhandHotbarSlot) == EnumTool.Wrench)
+            if (hslot != null && byPlayer.Entity.Controls.CtrlKey && byPlayer.InventoryManager.OffhandTool == EnumTool.Wrench)
             {
                 if (BlockEntityBehaviorCoverable.SuitableMaterial(hslot))
                 {
-                    block.GetBEBehavior<BlockEntityBehaviorCoverable>(blockSel.Position).TryAddMaterial(byPlayer, blockSel);
-                } else
+                    block.GetBEBehavior<BlockEntityBehaviorCoverable>(blockSel.Position)?.TryAddMaterial(byPlayer, blockSel);
+                }
+                else
                 {
-                    if (hslot.Empty)
-                    {
-                        (world.Api as ICoreClientAPI)?.TriggerIngameError(this, "unsuitablematerial", Lang.Get("Put suitable block material in your hands"));
-                    } else
-                    {
-                        (world.Api as ICoreClientAPI)?.TriggerIngameError(this, "unsuitablematerial", Lang.Get("Unsuitable block material for axle coverage"));
-                    }
-                        
+                    (world.Api as ICoreClientAPI)?.TriggerIngameError(this, "unsuitablematerial", Lang.Get(hslot.Empty ? "Put suitable block material in your hands" : "Unsuitable block material for axle coverage"));
                 }
 
                 handling = EnumHandling.PreventDefault;
@@ -74,7 +68,7 @@ namespace Vintagestory.GameContent.Mechanics
 
         public override bool SideIsSolid(BlockPos pos, int faceIndex, ref EnumHandling handling)
         {
-            if (block.GetBEBehavior<BlockEntityBehaviorCoverable>(pos) is BlockEntityBehaviorCoverable coverable && coverable.WallStack?.Block is Block wallBlock)
+            if (block.GetBEBehavior<BlockEntityBehaviorCoverable>(pos)?.WallStack?.Block != null)
             {
                 handling = EnumHandling.PreventSubsequent;
                 return true;
@@ -84,7 +78,7 @@ namespace Vintagestory.GameContent.Mechanics
 
         public override bool SideIsSolid(IBlockAccessor blockAccess, BlockPos pos, int faceIndex, ref EnumHandling handling)
         {
-            if (block.GetBEBehavior<BlockEntityBehaviorCoverable>(pos) is BlockEntityBehaviorCoverable coverable && coverable.WallStack?.Block is Block wallBlock)
+            if (block.GetBEBehavior<BlockEntityBehaviorCoverable>(pos)?.WallStack?.Block != null)
             {
                 handling = EnumHandling.PreventSubsequent;
                 return true;
@@ -97,10 +91,10 @@ namespace Vintagestory.GameContent.Mechanics
             BlockEntityBehaviorCoverable bebehavior = block.GetBEBehavior<BlockEntityBehaviorCoverable>(pos);
             if (bebehavior?.WallStack?.Collectible is Block wallBlock)
             {
+                handling = EnumHandling.PreventSubsequent;
                 if (type == EnumRetentionType.Sound) return 10;
 
                 var mat = wallBlock.GetBlockMaterial(bebehavior.Api.World.BlockAccessor, pos);
-                handling = EnumHandling.PreventSubsequent;
                 if (mat is EnumBlockMaterial.Ore or EnumBlockMaterial.Stone || mat == EnumBlockMaterial.Soil || mat == EnumBlockMaterial.Ceramic)
                 {
                     return -1;

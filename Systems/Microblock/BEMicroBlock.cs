@@ -497,12 +497,6 @@ namespace Vintagestory.GameContent
             }
         }
 
-        public void RebuildCuboidList()
-        {
-            ConvertToVoxels(out BoolArray16x16x16 Voxels, out byte[,,] VoxelMaterial);
-            RebuildCuboidList(Voxels, VoxelMaterial);
-        }
-
 
         public void FlipVoxels(BlockFacing frontFacing)
         {
@@ -524,7 +518,7 @@ namespace Vintagestory.GameContent
                 }
             }
 
-            RebuildCuboidList(outVoxels, outVoxelMaterial);
+            RebuildCuboidList(Api.World.BlockAccessor, outVoxels, outVoxelMaterial);
         }
 
         public void TransformList(int degrees, EnumAxis? flipAroundAxis, List<uint> list)
@@ -706,7 +700,7 @@ namespace Vintagestory.GameContent
 
             if (!wasChanged) return false;
 
-            RebuildCuboidList(Voxels, VoxelMaterial);
+            RebuildCuboidList(Api.World.BlockAccessor, Voxels, VoxelMaterial);
             Api.World.BlockAccessor.TriggerNeighbourBlockUpdate(Pos);
 
             return true;
@@ -720,7 +714,7 @@ namespace Vintagestory.GameContent
 
         public void EndEdit(BoolArray16x16x16 voxels, byte[,,] voxelMaterial)
         {
-            RebuildCuboidList(voxels, voxelMaterial);
+            RebuildCuboidList(Api.World.BlockAccessor, voxels, voxelMaterial);
             Api.World.BlockAccessor.TriggerNeighbourBlockUpdate(Pos);
         }
 
@@ -728,7 +722,7 @@ namespace Vintagestory.GameContent
 
         public void SetData(BoolArray16x16x16 Voxels, byte[,,] VoxelMaterial)
         {
-            RebuildCuboidList(Voxels, VoxelMaterial);
+            RebuildCuboidList(Api.World.BlockAccessor, Voxels, VoxelMaterial);
 
             if (Api.Side == EnumAppSide.Client)
             {
@@ -771,7 +765,18 @@ namespace Vintagestory.GameContent
             MarkDirty(true);
         }
 
-        protected void RebuildCuboidList(BoolArray16x16x16 Voxels, byte[,,] VoxelMaterial)
+        public void RebuildCuboidList()
+        {
+            RebuildCuboidList(Api.World.BlockAccessor);
+        }
+
+        public void RebuildCuboidList(IBlockAccessor ba)
+        {
+            ConvertToVoxels(out BoolArray16x16x16 Voxels, out byte[,,] VoxelMaterial);
+            RebuildCuboidList(ba, Voxels, VoxelMaterial);
+        }
+
+        protected void RebuildCuboidList(IBlockAccessor ba, BoolArray16x16x16 Voxels, byte[,,] VoxelMaterial)
         {
             BoolArray16x16x16 VoxelVisited = new BoolArray16x16x16();
             int prevEmitSideAo = emitSideAo;
@@ -785,7 +790,7 @@ namespace Vintagestory.GameContent
             int[] edgeVoxelsMissing = new int[6];
             int[] edgeCenterVoxelsMissing = new int[6];
 
-            byte[] lightshv = GetLightHsv(Api.World.BlockAccessor);
+            byte[] lightshv = GetLightHsv(ba);
 
             for (int dx = 0; dx < 16; dx++)
             {
@@ -879,7 +884,7 @@ namespace Vintagestory.GameContent
                 int nowa = GetLightAbsorption();
                 if (preva != nowa)
                 {
-                    Api.World.BlockAccessor.MarkAbsorptionChanged(preva, nowa, Pos);
+                    ba.MarkAbsorptionChanged(preva, nowa, Pos);
                 }
             }
 
@@ -896,12 +901,12 @@ namespace Vintagestory.GameContent
             //}
             emitSideAo = lightshv[2] < 10 && doEmitSideAo ? emitFlags : 0;
 
-            if (BlockIds.Length == 1 && Api.World.GetBlock(BlockIds[0]).RenderPass == EnumChunkRenderPass.Meta)
+            if (BlockIds.Length == 1 && ba.GetBlock(BlockIds[0]).RenderPass == EnumChunkRenderPass.Meta)
             {
                 emitSideAo = 0;
             }
 
-            if (Api.Side == EnumAppSide.Client) RedrawNeighbourChunkIfAoChanged(prevEmitSideAo);
+            if (Api?.Side == EnumAppSide.Client) RedrawNeighbourChunkIfAoChanged(prevEmitSideAo);
 
             this.sizeRel = voxelCount / (16f * 16f * 16f);
 
@@ -915,7 +920,7 @@ namespace Vintagestory.GameContent
 
             if (DisplacesLiquid())
             {
-                Api.World.BlockAccessor.SetBlock(0, Pos, BlockLayersAccess.Fluid);
+                ba.SetBlock(0, Pos, BlockLayersAccess.Fluid);
             }
         }
 
@@ -1360,6 +1365,7 @@ namespace Vintagestory.GameContent
                 }
 
                 ShiftMaterialIndicesAt(index);
+                RebuildCuboidList();
                 return true;
             }
 
@@ -1723,6 +1729,7 @@ namespace Vintagestory.GameContent
 
             blockMesh = CreateMesh(capi, VoxelCuboids, BlockIdsRotated, null, 0, OriginalVoxelCuboids, Pos, decalUvs, decalMaterial);
             decalMesh = blockMesh.Clone();
+            decalMesh.CustomShorts = null;
             decalMesh.Uv = decalUvs.ToArray();
         }
 
@@ -2492,6 +2499,11 @@ namespace Vintagestory.GameContent
                         }
                     }
                 }
+            }
+
+            if (layerBlock == null)
+            {
+                RebuildCuboidList(blockAccessor);
             }
         }
         const int clearMaterialMask = ~(0xff << 24);

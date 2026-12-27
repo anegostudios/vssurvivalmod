@@ -113,17 +113,13 @@ namespace Vintagestory.GameContent
                 variantGroupsByCode.TryGetValue(bec.Variant, out var grp);
                 if (grp?.DoubleSided == true)
                 {
-                    int angle = (int)(bec.rotateY * GameMath.RAD2DEG);
-                    if (angle < 0) angle += 360;
+                    if (bec.rotateX == 0 && bec.rotateZ == 0 && bec.WrenchSteps == 0)
+                    {
+                        int angle = (int)(bec.rotateY * GameMath.RAD2DEG);
+                        if (angle % 90 != 0) return false;
+                    }
 
-                    if (angle == 0 || angle == 180)
-                    {
-                        return blockFace.IsAxisWE;
-                    }
-                    if (angle == 90 || angle == 270)
-                    {
-                        return blockFace.IsAxisNS;
-                    }
+                    return bec.GetLocalFace(blockFace).IsAxisWE;
                 }
             }
 

@@ -34,6 +34,8 @@ namespace Vintagestory.GameContent.Mechanics
 
         protected Vec3f tmp = new Vec3f();
 
+        readonly Vec2f partUvOffset = new();
+
         public MechBlockRenderer(ICoreClientAPI capi, MechanicalPowerMod mechanicalPowerMod)
         {
             this.mechanicalPowerMod = mechanicalPowerMod;
@@ -113,6 +115,32 @@ namespace Vintagestory.GameContent.Mechanics
                 pool.Pieces.Add((uploadInstancedMesh(mesh, floats), floats, materialTextureCode));
             }
             return pool;
+        }
+
+        protected static MechanicalMaterialProperties getPartMaterial(CollectibleObject part)
+        {
+            return part.GetCollectibleBehavior<CollectibleBehaviorMechanicalMaterial>(true)?.MaterialProperties;
+        }
+
+        protected MaterialMeshPool getPartMeshPool(Dictionary<CollectibleObject, MaterialMeshPool> pools, Block textureSourceBlock, ItemStack part, Vec3f rotation)
+        {
+            if (pools.TryGetValue(part.Collectible, out MaterialMeshPool pool)) return pool;
+
+            pool = createMaterialMeshPool(textureSourceBlock, capi.TesselatorManager.GetCachedShape(((Item)part.Collectible).Shape.Base), rotation, materialProperties: getPartMaterial(part.Collectible));
+            pools[part.Collectible] = pool;
+            return pool;
+        }
+
+        protected void addPartInstance(MaterialMeshPool pool, ItemStack part, float[] lightAndTransform)
+        {
+            MechanicalMaterialProperties materialProperties = getPartMaterial(part.Collectible);
+            foreach (var piece in pool.Pieces)
+            {
+                partUvOffset.X = partUvOffset.Y = 0;
+                if (piece.MaterialTextureCode != null) materialProperties?.GetMaterialUvOffset(capi, part, piece.MaterialTextureCode, partUvOffset);
+                setMaterialInstance(piece.Floats.Values, pool.Count, lightAndTransform, partUvOffset);
+            }
+            pool.Count++;
         }
 
         protected void renderMaterialMeshPool(IShaderProgram prog, MaterialMeshPool pool)

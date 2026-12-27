@@ -1,4 +1,4 @@
-﻿using System.Linq;
+using System.Linq;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
@@ -112,7 +112,7 @@ namespace Vintagestory.GameContent
             }
 
 
-            Shape mashShape = API.Common.Shape.TryGet(api, "shapes/block/wood/fruitpress/part-mash-"+y+".json");
+            Shape mashShape = Shape.TryGet(api, "shapes/block/wood/fruitpress/part-mash-"+y+".json");
             api.Tesselator.TesselateShape("fruitpress-mash", mashShape, out MeshData mashMesh, this);
 
             juiceTexPos = api.BlockTextureAtlas[textureLocation];
@@ -120,8 +120,6 @@ namespace Vintagestory.GameContent
             // Juice
             if (stack.Collectible.Code.Path != "rot")
             {
-                Shape juiceShape = API.Common.Shape.TryGet(api, "shapes/block/wood/fruitpress/part-juice.json");
-
                 var loc = AssetLocation.Create("juiceportion-" + stack.Collectible.Variant["fruit"], stack.Collectible.Code.Domain);
                 Item item = api.World.GetItem(loc);
                 textureLocation = null;
@@ -166,7 +164,7 @@ namespace Vintagestory.GameContent
             prog.AlphaTest = 0.05f;
             prog.OverlayOpacity = 0;
 
-            Vec4f lightrgbs = api.World.BlockAccessor.GetLightRGBs(pos.X, pos.Y, pos.Z);
+            Vec4f lightrgbs = api.World.BlockAccessor.GetLightRGBs(pos.X, pos.InternalY, pos.Z);
             prog.RgbaLightIn = lightrgbs;
 
 
@@ -174,7 +172,7 @@ namespace Vintagestory.GameContent
 
             prog.ModelMatrix = ModelMat
                 .Identity()
-                .Translate(pos.X - camPos.X, pos.Y - camPos.Y, pos.Z - camPos.Z)
+                .Translate(pos.X - camPos.X, pos.InternalY - camPos.Y, pos.Z - camPos.Z)
                 .Translate(0, 0.8f, 0)
                 .Scale(1, (float)squeezeRel, 1)
                 .Values

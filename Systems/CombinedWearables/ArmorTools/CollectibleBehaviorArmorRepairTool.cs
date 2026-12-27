@@ -6,10 +6,17 @@ using Vintagestory.API.Datastructures;
 
 namespace Vintagestory.GameContent;
 
+public interface IArmorGridRepairTool
+{
+    float MinimumDurabilityFraction { get; }
+
+    float RepairEfficiency { get; }
+}
+
 /// <summary>
 /// Tool for repairing armor pieces on crafting stand
 /// </summary>
-public class CollectibleBehaviorArmorRepairTool : CollectibleBehaviorArmorTool, IArmorRepairTool
+public class CollectibleBehaviorArmorRepairTool : CollectibleBehaviorArmorTool, IArmorRepairTool, IArmorGridRepairTool
 {
     public CollectibleBehaviorArmorRepairTool(CollectibleObject collObj) : base(collObj)
     {

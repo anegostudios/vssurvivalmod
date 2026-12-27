@@ -4,6 +4,8 @@ using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Common.CommandAbbr;
 using Vintagestory.API.Config;
+using Vintagestory.API.MathTools;
+using Vintagestory.API.Util;
 
 #nullable disable
 
@@ -58,6 +60,175 @@ namespace Vintagestory.GameContent
             }
 
             return categoryCodes;
+        }
+
+        protected override void LoadPages_Async()
+        {
+            base.LoadPages_Async();
+
+            LoadCraftableInfo_Async();
+        }
+
+        protected void LoadCraftableInfo_Async()
+        {
+            ObjectCacheUtil.GetOrCreate(capi, "handbookrecipeoutputstacks", getRecipeOutputItemStacks);
+
+            foreach (var (_, page) in pageElementByPageCode) (page as GuiHandbookItemStackPage)?.LoadCraftableInformation(capi);
+
+            this.categoryCodes.Add("craftable");
+
+            capi.Event.EnqueueMainThreadTask(() =>
+            {
+                overviewGui?.Dispose();
+                initOverviewGui();
+
+                if (!opened || SingleComposer != detailViewGui) return;
+
+                initDetailGui();
+            }, "Handbook.CraftableInfoFinish");
+        }
+
+        protected ItemStack[] getRecipeOutputItemStacks()
+        {
+            List<ItemStack> outputstacks = [];
+            IRecipeBase[] recipes = [
+                ..capi.World.GridRecipes,
+                ..capi.GetKnappingRecipes(),
+                ..capi.GetClayformingRecipes(),
+                ..capi.GetBarrelRecipes()
+            ];
+
+            foreach (var recipe in recipes)
+            {
+                if (recipe.RecipeOutput?.ResolvedItemStack == null) continue;
+                outputstacks.Add(recipe.RecipeOutput.ResolvedItemStack);
+            }
+
+            foreach (var recipe in capi.GetCookingRecipes())
+            {
+                if (recipe.CooksInto?.ResolvedItemStack == null) continue;
+                outputstacks.Add(recipe.CooksInto.ResolvedItemStack);
+            }
+
+            List<ItemStack> anvilWorkables = [];
+            List<ItemStack> crucibleMeltables = [];
+            var containers = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallcookingcontainers").Select(container => new KeyValuePair<Size3f,ItemStack>(container.ItemAttributes["maxContentDimensions"].AsObject<Size3f>(), container)).Where(e => e.Key != null).ToArray();
+            int maxFuelTemp = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallfuels").Select(fuel => fuel.Collectible.GetCombustibleProperties(capi.World, fuel, null).BurnTemperature).Order().LastOrDefault();
+            var dummySmeltingInv = new InventorySmelting("smelting-handbookstartup", capi);
+            foreach (var stack in ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks"))
+            {
+                if (stack == null) continue;
+
+                outputstacks.Add(DistillationProps.ReadFrom(stack, capi.World)?.DistilledStack.ResolvedItemStack);
+                var jProps = JuiceableProperties.ReadFrom(stack, capi.World);
+                if (jProps != null)
+                {
+                    outputstacks.Add(jProps.LiquidStack.ResolvedItemStack);
+                    outputstacks.Add(jProps.ReturnStack?.ResolvedItemStack);
+                }
+
+                outputstacks.Add(stack.Collectible.GetGrindingProperties(capi.World, stack)?.GroundStack?.ResolvedItemStack);
+                outputstacks.Add(stack.Collectible.GetCrushingProperties(capi.World, stack)?.CrushedStack?.ResolvedItemStack);
+
+                var bakedCode = BakingProperties.ReadFrom(stack)?.ResultCode;
+                if (bakedCode != null)
+                {
+                    CollectibleObject bakedObj = capi.World.GetItem(new AssetLocation(bakedCode));
+                    bakedObj ??= capi.World.GetBlock(new AssetLocation(bakedCode));
+                    outputstacks.Add(new ItemStack(bakedObj));
+                }
+
+                var beehiveKilnProps = stack.ItemAttributes?["beehivekiln"].AsObject<Dictionary<string, JsonItemStack>>();
+                if (beehiveKilnProps != null)
+                {
+                    foreach (var beehiveStack in beehiveKilnProps.Values)
+                    {
+                        if (beehiveStack?.Resolve(capi.World, "beehivekiln-burn") != true) continue;
+                        outputstacks.Add(beehiveStack.ResolvedItemStack);
+                    }
+                }
+
+                JsonItemStack carburizedJStack = stack.ItemAttributes?["carburizableProps"]?["carburizedOutput"]?.AsObject<JsonItemStack>(null, stack.Collectible.Code.Domain);
+                if (carburizedJStack?.Resolve(capi.World, "carburizable handbook") == true) outputstacks.Add(carburizedJStack.ResolvedItemStack);
+
+                var transProps = stack.Collectible.GetTransitionableProperties(capi.World, stack, null);
+                if (transProps != null)
+                {
+                    outputstacks.AddRange(transProps.Select(prop => prop.TransitionedStack?.ResolvedItemStack));
+                }
+
+                var squeezeBeh = stack.Collectible.GetBehavior<CollectibleBehaviorSqueezable>();
+                if (squeezeBeh != null)
+                {
+                    DummySlot inSlot = new DummySlot(stack);
+                    outputstacks.AddRange(squeezeBeh.GetReturnStacks(inSlot)?.Select(jStack => jStack.ResolvedItemStack) ?? []);
+                    outputstacks.Add(squeezeBeh.GetLiquidStack(inSlot));
+                }
+
+                var groundStoredProcessBeh = stack.Collectible.GetBehavior<CollectibleBehaviorGroundStoredProcessable>();
+                if (groundStoredProcessBeh != null)
+                {
+                    outputstacks.AddRange(groundStoredProcessBeh.ProcessedStacks?.Select(dStack => dStack?.ResolvedItemstack) ?? []);
+                    outputstacks.Add(groundStoredProcessBeh.RemainingItem?.ResolvedItemStack);
+                }
+
+                var combustibleProps = stack.Collectible.GetCombustibleProperties(capi.World, stack, null);
+
+                if (combustibleProps != null)
+                {
+                    if (combustibleProps.MeltingPoint <= maxFuelTemp)
+                    {
+                        if (!combustibleProps.RequiresContainer) outputstacks.Add(combustibleProps.SmeltedStack?.ResolvedItemStack);
+                        else
+                        {
+                            var filteredContainers = containers.Where(e => e.Key.CanContain(stack.Collectible.Dimensions)).Select(e => e.Value).ToArray();
+                            ItemStack smeltedStack = stack.Clone();
+                            smeltedStack.StackSize = combustibleProps.SmeltedRatio;
+                            dummySmeltingInv.Slots[1].Itemstack = smeltedStack;
+
+                            if (filteredContainers.Any(container => container.Collectible.CanSmelt(capi.World, dummySmeltingInv, container, null)))
+                            {
+                                crucibleMeltables.Add(stack);
+                            }
+                        }
+                    }
+                    else if (combustibleProps.MeltingPoint < BlockEntityBloomery.MaxTemp && combustibleProps.MeltingPoint >= BlockEntityBloomery.MinTemp)
+                    {
+                        outputstacks.Add(combustibleProps.SmeltedStack?.ResolvedItemStack);
+                    }
+                }
+
+                if (stack.Collectible.GetCollectibleInterface<IAnvilWorkable>() != null) anvilWorkables.Add(stack);
+            }
+
+            var anvils = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallanvils").Select(stack => stack.Block).Where(block => block is BlockAnvil).Cast<BlockAnvil>().ToArray();
+            foreach (var recipe in capi.GetSmithingRecipes())
+            {
+                if (recipe.RecipeOutput?.ResolvedItemStack == null) continue;
+                foreach (var stack in anvilWorkables)
+                {
+                    var combustibleProps = stack?.Collectible?.GetCombustibleProperties(capi.World, stack, null);
+                    float? workableTemp = stack.Collectible.Attributes?["workableTemperature"]?.AsObject<float?>(null);
+                    if (workableTemp == null && combustibleProps == null) continue;
+                    workableTemp ??= combustibleProps.MeltingPoint / 2f;
+
+                    if (workableTemp > maxFuelTemp) continue;
+                    var workable = stack.Collectible.GetCollectibleInterface<IAnvilWorkable>();
+                    if (anvils.Any(anvil => workable?.GetRequiredAnvilTier(stack) > anvil.MetalTier)) continue;
+                    outputstacks.Add(recipe.RecipeOutput.ResolvedItemStack);
+                    break;
+                }
+            }
+
+            foreach (var mold in ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallmolds"))
+            {
+                foreach (var metal in crucibleMeltables)
+                {
+                    outputstacks.AddRange(CollectibleBehaviorHandbookTextAndExtraInfo.GetMoldedOutput(capi.World, mold, metal));
+                }
+            }
+
+            return outputstacks.Where(stack => stack != null).ToArray();
         }
 
         protected override GuiTab[] genTabs(out int curTab)

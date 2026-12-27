@@ -19,9 +19,9 @@ namespace Vintagestory.GameContent
 
         public AssetLocation emptyShape { get; protected set; } = AssetLocation.Create("block/wood/barrel/empty");
         public AssetLocation sealedShape { get; protected set; } = AssetLocation.Create("block/wood/barrel/closed");
-        public AssetLocation contentsShape { get; protected set; } = AssetLocation.Create("block/wood/barrel/contents");
-        public AssetLocation opaqueLiquidContentsShape { get; protected set; } = AssetLocation.Create("block/wood/barrel/opaqueliquidcontents");
-        public AssetLocation liquidContentsShape { get; protected set; } = AssetLocation.Create("block/wood/barrel/liquidcontents");
+        public CompositeShape contentsShape { get; protected set; } = new CompositeShape() { Base = AssetLocation.Create("block/wood/barrel/contents") };
+        public CompositeShape opaqueLiquidContentsShape { get; protected set; } = new CompositeShape() { Base = AssetLocation.Create("block/wood/barrel/opaqueliquidcontents") };
+        public CompositeShape liquidContentsShape { get; protected set; } = new CompositeShape() { Base = AssetLocation.Create("block/wood/barrel/liquidcontents") };
 
         public override int GetContainerSlotId(BlockPos pos) => 1;
 
@@ -217,10 +217,10 @@ namespace Vintagestory.GameContent
             bool isliquid = containerProps != null;
             if (liquidContentStack != null && (isliquid || contentStack == null))
             {
-                AssetLocation shapefilepath = contentsShape;
-                if (isliquid) shapefilepath = isopaque ? opaqueLiquidContentsShape : liquidContentsShape;
+                var cshape = contentsShape;
+                if (isliquid) cshape = isopaque ? opaqueLiquidContentsShape : liquidContentsShape;
 
-                return getContentMesh(liquidContentStack, forBlockPos, shapefilepath);
+                return getContentMesh(liquidContentStack, forBlockPos, cshape);
             }
 
             return null;
@@ -231,22 +231,34 @@ namespace Vintagestory.GameContent
             JsonObject inBarrelShapeAttr = contentStack?.ItemAttributes?["inBarrelShape"];
             if (inBarrelShapeAttr != null && inBarrelShapeAttr.Exists)
             {
-                var loc = AssetLocation.Create(inBarrelShapeAttr.AsString(), contentStack.Collectible.Code.Domain).WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json");
-                return getContentMesh(contentStack, forBlockPos, loc);
+                CompositeShape cshape;
+                if (inBarrelShapeAttr.Token is Newtonsoft.Json.Linq.JObject)
+                {
+                    cshape = inBarrelShapeAttr.AsObject<CompositeShape>(null, contentStack.Collectible.Code.Domain);
+                }
+                else
+                {
+                    cshape = new CompositeShape()
+                    {
+                        Base = AssetLocation.Create(inBarrelShapeAttr.AsString(), contentStack.Collectible.Code.Domain).WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json")
+                    };
+                }
+
+                return getContentMesh(contentStack, forBlockPos, cshape);
             }
 
             return null;
         }
 
 
-        protected MeshData getContentMesh(ItemStack stack, BlockPos forBlockPos, AssetLocation shapefilepath)
+        protected MeshData getContentMesh(ItemStack stack, BlockPos forBlockPos, CompositeShape cshape)
         {
             if (stack == null) return null;
             ICoreClientAPI capi = api as ICoreClientAPI;
 
             WaterTightContainableProps props = GetContainableProps(stack);
-            ITexPositionSource contentSource;
-            float fillHeight;
+            ITexPositionSource contentSource = null;
+            float fillHeight=0;
 
             if (props != null)
             {
@@ -257,18 +269,23 @@ namespace Vintagestory.GameContent
             }
             else
             {
-                contentSource = getContentTexture(capi, stack, out fillHeight);
+                if (stack.Collectible.Attributes?["containedMesh"].AsBool(true) != false)
+                {
+                    contentSource = getContentTexture(capi, stack, out fillHeight);
+                }
             }
 
 
             if (contentSource != null)
             {
-                Shape shape = API.Common.Shape.TryGet(capi, shapefilepath);
+                Shape shape = API.Common.Shape.TryGet(capi, cshape.Base);
                 if (shape == null)
                 {
-                    api.Logger.Warning(string.Format("Barrel block '{0}': Content shape {1} not found. Will try to default to another one.", Code, shapefilepath));
+                    api.Logger.Warning(string.Format("Barrel block '{0}': Content shape {1} not found. Will try to default to another one.", Code, cshape.Base));
                     return null;
                 }
+
+                shape.RemoveElements(cshape.IgnoreElements);
                 capi.Tesselator.TesselateShape("barrel", shape, out MeshData contentMesh, contentSource, new Vec3f(Shape.rotateX, Shape.rotateY, Shape.rotateZ), props?.GlowLevel ?? 0);
 
                 contentMesh.Translate(0, fillHeight, 0);
@@ -379,16 +396,16 @@ namespace Vintagestory.GameContent
                 capacityLitresFromAttributes = Attributes["capacityLitres"].AsInt(50);
                 emptyShape = AssetLocation.Create(Attributes["emptyShape"].AsString(emptyShape), Code.Domain);
                 sealedShape = AssetLocation.Create(Attributes["sealedShape"].AsString(sealedShape), Code.Domain);
-                contentsShape = AssetLocation.Create(Attributes["contentsShape"].AsString(contentsShape), Code.Domain);
-                opaqueLiquidContentsShape = AssetLocation.Create(Attributes["opaqueLiquidContentsShape"].AsString(opaqueLiquidContentsShape), Code.Domain);
-                liquidContentsShape = AssetLocation.Create(Attributes["liquidContentsShape"].AsString(liquidContentsShape), Code.Domain);
+                contentsShape = new CompositeShape() { Base = AssetLocation.Create(Attributes["contentsShape"].AsString(contentsShape.Base), Code.Domain) };
+                opaqueLiquidContentsShape = new CompositeShape() { Base = AssetLocation.Create(Attributes["opaqueLiquidContentsShape"].AsString(opaqueLiquidContentsShape.Base), Code.Domain) };
+                liquidContentsShape = new CompositeShape() { Base = AssetLocation.Create(Attributes["liquidContentsShape"].AsString(liquidContentsShape.Base), Code.Domain) };
             }
 
             emptyShape.WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json");
             sealedShape.WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json");
-            contentsShape.WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json");
-            opaqueLiquidContentsShape.WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json");
-            liquidContentsShape.WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json");
+            contentsShape.Base.WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json");
+            opaqueLiquidContentsShape.Base.WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json");
+            liquidContentsShape.Base.WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json");
 
 
             if (api.Side != EnumAppSide.Client) return;

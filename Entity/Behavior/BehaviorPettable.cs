@@ -26,6 +26,7 @@ namespace Vintagestory.GameContent
     {
         long lastPetTotalMs;
         float petDurationS;
+        protected int minGeneration = 1;
 
         public EntityBehaviorPettable(Entity entity) : base(entity)
         {
@@ -34,11 +35,16 @@ namespace Vintagestory.GameContent
         public override void Initialize(EntityProperties properties, JsonObject attributes)
         {
             base.Initialize(properties, attributes);
-                
+
+            minGeneration = attributes["minGeneration"].AsInt(1);
+        }
+
+        public override void AfterInitialized(bool onFirstSpawn)
+        {
             if (entity.World.Side == EnumAppSide.Server)
             {
                 int generation = entity.WatchedAttributes.GetInt("generation", 0);
-                if (generation >= attributes["minGeneration"].AsInt(1))
+                if (generation >= minGeneration)
                 {
                     EntityBehaviorTaskAI taskAi = entity.GetBehavior<EntityBehaviorTaskAI>();
                     taskAi.TaskManager.OnShouldExecuteTask += TaskManager_OnShouldExecuteTask;

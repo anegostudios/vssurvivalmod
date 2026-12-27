@@ -192,6 +192,8 @@ namespace Vintagestory.GameContent
 
         public virtual void InitInventory(Block block)
         {
+            EnumItemStorageFlags? storageType = null;
+
             if (block?.Attributes != null)
             {
                 collisionSelectionBoxes = block.Attributes["collisionSelectionBoxes"]?[type]?.AsObject<Cuboidf[]>();
@@ -212,16 +214,12 @@ namespace Vintagestory.GameContent
                 {
                     CloseSound = block.Attributes["typedCloseSound"][type].AsObject<SoundAttributes?>(null, Block.Code.Domain, true) ?? this.CloseSound;
                 }
+
+                storageType = block.Attributes["storageType"][type].AsObject<EnumItemStorageFlags?>(null);
             }
 
-            if (isPerPlayer)
-            {
-                inventory = new InventoryPerPlayer(quantitySlots, null, null);
-            }
-            else
-            {
-                inventory = new InventoryGeneric(quantitySlots, null, null);
-            }
+            inventory = isPerPlayer ? new InventoryPerPlayer(quantitySlots, null, null) : new InventoryGeneric(quantitySlots, null, null);
+            if (storageType.HasValue) foreach (var slot in inventory) slot.StorageType = storageType.Value;
             inventory.BaseWeight = 1f;
             inventory.OnGetSuitability = (sourceSlot, targetSlot, isMerge) => (isMerge ? (inventory.BaseWeight + 3) : (inventory.BaseWeight + 1)) + (sourceSlot.Inventory is InventoryBasePlayer ? 1 : 0);
             inventory.OnGetAutoPullFromSlot = GetAutoPullFromSlot;

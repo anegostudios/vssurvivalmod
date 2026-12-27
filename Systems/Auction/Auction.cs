@@ -125,7 +125,7 @@ namespace Vintagestory.GameContent
             DeliveryPriceMul = api.World.Config.GetFloat("auctionHouseDeliveryPriceMul", 1);
             DurationWeeksMul = api.World.Config.GetInt("auctionHouseDurationWeeksMul", 5);
             SalesCutRate = api.World.Config.GetFloat("auctionHouseSalesCutRate", 0.1f);
-            MaxAuctionsPerPlayer = api.World.Config.GetInt("maxAuctionsPerPlayer", 100);
+            MaxAuctionsPerPlayer = api.World.Config.GetAsInt("maxAuctionsPerPlayer", 100);
         }
 
         #region Client

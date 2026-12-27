@@ -120,3 +120,10 @@ public interface IArmorCombinationTool
     /// <returns>If pieces should be removed from crafting stand on combining</returns>
     bool ShouldConsumeArmorbits(ItemSlot toolSlot, IEnumerable<ItemSlot> bitsSlots, EntityAgent byEntity, ILayeredContainer craftingStand);
 }
+
+public interface IArmorUnlockTool
+{
+    bool CanUnlock(ItemSlot toolSlot, IEnumerable<ItemSlot> bitsSlots, EntityAgent byEntity, ILayeredContainer craftingStand);
+
+    void OnUnlocked(ItemSlot toolSlot, IEnumerable<ItemSlot> bitsSlots, EntityAgent byEntity, ILayeredContainer craftingStand);
+}

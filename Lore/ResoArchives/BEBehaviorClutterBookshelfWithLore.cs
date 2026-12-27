@@ -95,18 +95,25 @@ namespace Vintagestory.GameContent
 
         private MeshData genMesh(AssetLocation assetLocation)
         {
-            return ObjectCacheUtil.GetOrCreate(Api, "bookshelflorebook-" + Variant + " - " + assetLocation.Path + "-" + rotateX + "-" + rotateY + "-" + rotateZ, () =>
+            string cacheKey = "bookshelflorebook-" + Variant + " - " + assetLocation.Path + "-" + rotateX + "-" + rotateY + "-" + rotateZ + "-" + WrenchSteps;
+
+            var book = ObjectCacheUtil.GetOrCreate(Api, cacheKey, () =>
             {
                 var shape = Api.Assets.TryGet(assetLocation).ToObject<Shape>();
-                (Api as ICoreClientAPI).Tesselator.TesselateShape(Block, shape, out var mesh, new Vec3f(rotateX * GameMath.RAD2DEG, rotateY * GameMath.RAD2DEG, rotateZ * GameMath.RAD2DEG));
+                (Api as ICoreClientAPI).Tesselator.TesselateShape(Block, shape, out var mesh);
+                if (Variant == "half") mesh.Translate(0, 0, -0.5f);
 
-                if (Variant == "half")
-                {
-                    mesh.Translate(-0.5f * GameMath.Sin(rotateY), 0, -0.5f * GameMath.Cos(rotateY));
-                }
-
+                mesh.Rotate(Origin, rotateX, rotateY, rotateZ);
+                if (WrenchSteps != 0) mesh.Rotate(Origin, wrenchRotateX, wrenchRotateY, wrenchRotateZ);
                 return mesh;
             });
+
+            if (offsetX != 0 || offsetY != 0 || offsetZ != 0)
+            {
+                return book.Clone().Translate(offsetX, offsetY, offsetZ);
+            }
+
+            return book;
         }
     }
 }

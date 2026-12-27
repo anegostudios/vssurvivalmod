@@ -53,6 +53,7 @@ namespace Vintagestory.GameContent
             if (api is ICoreClientAPI)
             {
                 labelrenderer = new ChestLabelRenderer(Pos, api as ICoreClientAPI);
+                labelrenderer.fontSize = fontSize;
                 labelrenderer.SetRotation(MeshAngle);
                 labelrenderer.SetNewText(text, color);
             }

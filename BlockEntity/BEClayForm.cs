@@ -135,18 +135,10 @@ namespace Vintagestory.GameContent
 
         public void OnBeginUse(IPlayer byPlayer, BlockSelection blockSel)
         {
-            //api.World.Logger.VerboseDebug("clay form on begin use");
-
-            if (SelectedRecipe == null)
+            if (SelectedRecipe == null && baseMaterial != null && Api.World is IClientWorldAccessor world)
             {
-                if (Api.Side == EnumAppSide.Client)
-                {
-                    OpenDialog(Api.World as IClientWorldAccessor, Pos, byPlayer.InventoryManager.ActiveHotbarSlot.Itemstack);
-                }
-
-                return;
+                OpenDialog(world, Pos, baseMaterial.Clone());
             }
-
         }
 
 
@@ -729,11 +721,11 @@ namespace Vintagestory.GameContent
                     int recipeId = packetData.Deserialize<int>();
                     ClayFormingRecipe recipe = Api.GetClayformingRecipes().FirstOrDefault(r => r.RecipeId == recipeId);
 
-                    if (recipe == null)
+                    // The form stores one unit of the original clay, regardless of the stack used to start it.
+                    if (recipe?.Ingredient?.SatisfiesAsIngredient(baseMaterial, checkStackSize: false) != true)
                     {
-                        Api.World.Logger.Error("Client tried to selected clayforming recipe with id {0}, but no such recipe exists!");
-                        selectedRecipe = null;
-                        selectedRecipeId = NO_RECIPE;
+                        ((ICoreServerAPI)Api).Network.SendBlockEntityPacket(player, Pos, (int)EnumClayFormingPacket.CancelSelect);
+                        if (SelectedRecipe != null) MarkDirty();
                         break;
                     }
 

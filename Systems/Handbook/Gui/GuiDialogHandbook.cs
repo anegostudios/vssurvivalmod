@@ -5,7 +5,6 @@ using System.Text.RegularExpressions;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
-using Vintagestory.API.Util;
 
 #nullable disable
 
@@ -16,11 +15,20 @@ namespace Vintagestory.GameContent
         public string CategoryCode;
     }
 
+    public enum EnumHandbookRegexFilterType
+    {
+        Code,
+        Title,
+        Text
+    }
+
 
     public class BrowseHistoryElement
     {
         public GuiHandbookPage Page;
+        public Regex FilterRegex;
         public string SearchText;
+        public string CategoryCode;
         public float PosY;
     }
 
@@ -40,6 +48,7 @@ namespace Vintagestory.GameContent
 
         protected Stack<BrowseHistoryElement> browseHistory = new Stack<BrowseHistoryElement>();
         protected string currentSearchText;
+        protected Regex currentFilterRegex;
         protected GuiComposer overviewGui;
         protected GuiComposer detailViewGui;
         protected bool loadingPagesAsync;
@@ -66,7 +75,6 @@ namespace Vintagestory.GameContent
                 {
                     Dispose();
                     initOverviewGui();
-                    FilterItems();
                 }
             });
 
@@ -129,6 +137,25 @@ namespace Vintagestory.GameContent
                 .WithFixedAlignmentOffset(-6, 3)
             ;
 
+            ElementBounds overviewButtonBounds = ElementBounds
+                    .FixedSize(0, 0)
+                    .FixedUnder(clipBounds, 2 * 5 + 5)
+                    .WithAlignment(EnumDialogArea.CenterFixed)
+                    .WithFixedPadding(20, 4)
+                    .WithFixedAlignmentOffset(0, 1)
+            ;
+
+            if (browseHistory.Count == 0)
+            {
+                browseHistory.Push(new BrowseHistoryElement
+                {
+                    SearchText = string.Empty,
+                    CategoryCode = null,
+                    PosY = 0,
+                });
+            }
+
+            currentCatgoryCode = browseHistory.Peek().CategoryCode;
             tabs = genTabs(out int curTab);
 
             overviewGui = capi.Gui
@@ -149,6 +176,7 @@ namespace Vintagestory.GameContent
                         .AddToggleButton(Lang.Get("Pause game"), CairoFont.WhiteDetailText(), onTogglePause, ElementBounds.Fixed(360, -15, 100, 22), "pausegame")
                     .EndIf()
                     .AddSmallButton(Lang.Get("general-back"), OnButtonBack, backButtonBounds, EnumButtonStyle.Normal, "backButton")
+                    .AddSmallButton(Lang.Get("handbook-overview"), OnButtonOverview, overviewButtonBounds, EnumButtonStyle.Normal, "overviewButton")
                     .AddSmallButton(Lang.Get("Close Handbook"), OnButtonClose, closeButtonBounds)
                 .EndChildElements()
                 .Compose()
@@ -159,6 +187,10 @@ namespace Vintagestory.GameContent
                 (float)overviewGui.GetNestedList("stacklist").insideBounds.fixedHeight
             );
 
+            float posY = browseHistory.Peek().PosY;
+            overviewGui.GetScrollbar("scrollbar").CurrentYPosition = posY;
+            OnNewScrollbarvalueOverviewPage(posY);
+
             var searchInput = overviewGui.GetTextInput("searchField");
             searchInput.SetPlaceHolderText(Lang.Get("Search..."));
             searchInput.SetValue(currentSearchText);
@@ -166,11 +198,10 @@ namespace Vintagestory.GameContent
             if (tabs.Length > 0)
             {
                 overviewGui.GetVerticalTab("verticalTabs").SetValue(curTab, false);
-                currentCatgoryCode = (tabs[curTab] as HandbookTab).CategoryCode;
             }
 
             var btn = overviewGui.GetToggleButton("pausegame");
-            if (btn != null) btn.SetValue(!capi.Settings.Bool["noHandbookPause"]);
+            btn?.SetValue(!capi.Settings.Bool["noHandbookPause"]);
 
             overviewGui.FocusElement(searchInput.TabIndex);
         }
@@ -190,19 +221,28 @@ namespace Vintagestory.GameContent
 
         protected virtual void OnTabClicked(int index, GuiTab tab)
         {
-            selectTab((tab as HandbookTab).CategoryCode);
+            SelectTab((tab as HandbookTab).CategoryCode, false);
         }
 
-        public void selectTab(string code)
+        public void SelectTab(string code, bool updateGui = true)
         {
-            currentCatgoryCode = code;
+            browseHistory.Peek().CategoryCode = currentCatgoryCode = code;
+            if (updateGui)
+            {
+                int index = MemoryExtensions.IndexOf(tabs.Select(tab => (tab as HandbookTab).CategoryCode).ToArray(), code);
+                if (index >= 0)
+                {
+                    overviewGui?.GetVerticalTab("verticalTabs").SetValue(index, false);
+                    detailViewGui?.GetVerticalTab("verticalTabs").SetValue(index, false);
+                }
+            }
             FilterItems();
             capi.Settings.String["currentHandbookCategoryCode"] = currentCatgoryCode;
         }
 
         public void ReloadPage()
         {
-            if (browseHistory.Count > 0)
+            if (browseHistory.Count > 1)
             {
                 initDetailGui();
             } else {
@@ -248,6 +288,7 @@ namespace Vintagestory.GameContent
             ElementBounds tabBounds = ElementBounds.Fixed(-200, 35, 200, 545);
 
             BrowseHistoryElement curPage = browseHistory.Peek();
+            currentCatgoryCode = browseHistory.Peek().CategoryCode;
 
             capi.World.FrameProfiler.Mark("handbook-opendetailpage-1");
             detailViewGui?.Dispose();
@@ -300,7 +341,7 @@ namespace Vintagestory.GameContent
             detailViewGui.GetVerticalTab("verticalTabs").SetValue(curTab, false);
 
             var btn = detailViewGui.GetToggleButton("pausegame");
-            if (btn != null) btn.SetValue(!capi.Settings.Bool["noHandbookPause"]);
+            btn?.SetValue(!capi.Settings.Bool["noHandbookPause"]);
 
             capi.World.FrameProfiler.Mark("handbook-opendetailpage-scrollbars");
         }
@@ -308,12 +349,31 @@ namespace Vintagestory.GameContent
         protected virtual void OnDetailViewTabClicked(int index, GuiTab tab)
         {
             browseHistory.Clear();
+            browseHistory.Push(new BrowseHistoryElement
+            {
+                SearchText = string.Empty,
+                CategoryCode = currentCatgoryCode,
+                PosY = 0,
+            });
+            Search(string.Empty);
             OnTabClicked(index, tab);
+            overviewGui.GetScrollbar("scrollbar").CurrentYPosition = 0;
+            OnNewScrollbarvalueOverviewPage(0);
         }
 
         protected bool OnButtonOverview()
         {
             browseHistory.Clear();
+            browseHistory.Push(new BrowseHistoryElement
+            {
+                SearchText = string.Empty,
+                CategoryCode = currentCatgoryCode,
+                PosY = 0,
+            });
+            Search(string.Empty);
+            currentCatgoryCode = null;
+            overviewGui.GetScrollbar("scrollbar").CurrentYPosition = 0;
+            OnNewScrollbarvalueOverviewPage(0);
             return true;
         }
 
@@ -323,11 +383,12 @@ namespace Vintagestory.GameContent
 
             if (pageElementByPageCode.TryGetValue(pageCode, out var elem))
             {
-                if (browseHistory.Count > 0 && elem == browseHistory.Peek().Page) return true;
+                if (browseHistory.Count > 1 && elem == browseHistory.Peek().Page) return true;
 
                 browseHistory.Push(new BrowseHistoryElement()
                 {
                     Page = elem,
+                    CategoryCode = currentCatgoryCode,
                     PosY = 0
                 });
                 initDetailGui();
@@ -341,20 +402,23 @@ namespace Vintagestory.GameContent
 
         protected bool OnButtonBack()
         {
-            if (browseHistory.Count == 0) return true;
+            if (browseHistory.Count <= 1) return true;
 
             browseHistory.Pop();
-            if (browseHistory.Count > 0)
+            var peek = browseHistory.Peek();
+            if (peek.FilterRegex != null)
             {
-                if (browseHistory.Peek().SearchText != null)
-                {
-                    Search(browseHistory.Peek().SearchText);
-                }
-                else
-                {
-                    initDetailGui();
-                }
+                overviewGui.GetScrollbar("scrollbar").CurrentYPosition = peek.PosY;
+                OnNewScrollbarvalueOverviewPage(peek.PosY);
+                RegexFilter(peek.SearchText);
             }
+            else if (peek.SearchText != null)
+            {
+                overviewGui.GetScrollbar("scrollbar").CurrentYPosition = peek.PosY;
+                OnNewScrollbarvalueOverviewPage(peek.PosY);
+                Search(peek.SearchText);
+            }
+            else initDetailGui();
 
             return true;
         }
@@ -375,7 +439,8 @@ namespace Vintagestory.GameContent
 
             browseHistory.Push(new BrowseHistoryElement()
             {
-                Page = elements[index] as GuiHandbookPage
+                Page = elements[index] as GuiHandbookPage,
+                CategoryCode = currentCatgoryCode
             });
 
             initDetailGui();
@@ -388,6 +453,10 @@ namespace Vintagestory.GameContent
 
             stacklist.insideBounds.fixedY = 3 - value;
             stacklist.insideBounds.CalcWorldBounds();
+
+            var peek = browseHistory.Peek();
+            if (peek.SearchText == null && peek.FilterRegex == null) return;
+            browseHistory.Peek().PosY = overviewGui.GetScrollbar("scrollbar").CurrentYPosition;
         }
 
         protected void OnNewScrollbarvalueDetailPage(float value)
@@ -396,7 +465,9 @@ namespace Vintagestory.GameContent
             richtextElem.Bounds.fixedY = 3 - value;
             richtextElem.Bounds.CalcWorldBounds();
 
-            browseHistory.Peek().PosY = detailViewGui.GetScrollbar("scrollbar").CurrentYPosition;
+            var peek = browseHistory.Peek();
+            if (peek.SearchText != null || peek.FilterRegex != null) return;
+            peek.PosY = detailViewGui.GetScrollbar("scrollbar").CurrentYPosition;
         }
 
         protected void OnTitleBarClose()
@@ -413,7 +484,6 @@ namespace Vintagestory.GameContent
         public override void OnGuiOpened()
         {
             initOverviewGui();
-            FilterItems();
             base.OnGuiOpened();
 
             if (capi.IsSinglePlayer && !capi.OpenedToLan && !capi.Settings.Bool["noHandbookPause"]) capi.PauseGame(true);
@@ -421,8 +491,8 @@ namespace Vintagestory.GameContent
 
         public override void OnGuiClosed()
         {
-            browseHistory.Clear();
             overviewGui.GetTextInput("searchField").SetValue("");
+            browseHistory.Clear();
 
             if (capi.IsSinglePlayer && !capi.OpenedToLan && !capi.Settings.Bool["noHandbookPause"])
             {
@@ -445,14 +515,17 @@ namespace Vintagestory.GameContent
         }
 
 
-        protected void LoadPages_Async()
+        protected virtual void LoadPages_Async()
         {
             allHandbookListItems.AddRange(createPageHandlerAsync());
             loadPageElementsByPageCodes(allHandbookListItems);
 
             loadingPagesAsync = false;
-            if (!opened || overviewGui == null) return;
-            capi.Event.EnqueueMainThreadTask(FilterItems, "Handbook.FilterItems");
+
+            if (opened && overviewGui != null)
+            {
+                capi.Event.EnqueueMainThreadTask(FilterItems, "Handbook.FilterItems");
+            }
         }
 
         private void loadPageElementsByPageCodes(List<IFlatListItem> list)
@@ -473,11 +546,12 @@ namespace Vintagestory.GameContent
 
         public void Search(string text)
         {
-            currentCatgoryCode = null;
+            currentFilterRegex = null;
             SingleComposer = overviewGui;
             overviewGui.GetTextInput("searchField").SetValue(text);
+            SelectTab(browseHistory.Peek().CategoryCode);
 
-            if (browseHistory.Count > 0 && browseHistory.Peek().SearchText == text) return;
+            if (browseHistory.Peek().SearchText == text) return;
 
             capi.Gui.PlaySound("menubutton_press");
 
@@ -485,14 +559,84 @@ namespace Vintagestory.GameContent
             {
                 Page = null,
                 SearchText = text,
+                CategoryCode = null,
                 PosY = 0
             });
+
+            SelectTab(null);
+
+            overviewGui.GetScrollbar("scrollbar").CurrentYPosition = 0;
+            OnNewScrollbarvalueOverviewPage(0);
+        }
+
+        public void RegexFilter(string pattern)
+        {
+            if (loadingPagesAsync || string.IsNullOrEmpty(pattern) || pattern.Length == 0) return;
+
+            var filterType = pattern[0] switch
+            {
+                't' => EnumHandbookRegexFilterType.Title,
+                'd' => EnumHandbookRegexFilterType.Text,
+                _ => EnumHandbookRegexFilterType.Code
+            };
+
+            string cleanPattern = filterType != EnumHandbookRegexFilterType.Code ? pattern?[1..] : pattern;
+
+            if (browseHistory.Peek().FilterRegex?.ToString() == cleanPattern) currentFilterRegex = browseHistory.Peek().FilterRegex;
+            else currentFilterRegex = new Regex(cleanPattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled | RegexOptions.Multiline);
+
+            currentSearchText = pattern;
+            overviewGui.GetTextInput("searchField").SetValue(pattern);
+
+            shownHandbookListItems.Clear();
+            filterItemsRegex(allHandbookListItems, shownHandbookListItems, currentFilterRegex, filterType);
+
+            GuiElementNestedList stacklist = overviewGui.GetNestedList("stacklist");
+            stacklist.CalcTotalHeight();
+            overviewGui.GetScrollbar("scrollbar").SetHeights(
+                (float)listHeight, (float)stacklist.insideBounds.fixedHeight
+            );
+
+            if (browseHistory.Peek().SearchText == pattern) return;
+
+            capi.Gui.PlaySound("menubutton_press");
+
+            if (browseHistory.Peek().FilterRegex != null)
+            {
+                browseHistory.Peek().FilterRegex = currentFilterRegex;
+                return;
+            }
+
+            browseHistory.Push(new BrowseHistoryElement()
+            {
+                Page = null,
+                FilterRegex = currentFilterRegex,
+                SearchText = pattern,
+                PosY = 0
+            });
+
+            overviewGui.GetScrollbar("scrollbar").CurrentYPosition = 0;
+            OnNewScrollbarvalueOverviewPage(0);
         }
 
 
         protected void FilterItemsBySearchText(string text)
         {
             if (currentSearchText == text) return;
+            if (browseHistory.Peek().SearchText != null)
+            {
+                browseHistory.Peek().SearchText = text;
+                if (text is ['^', .. _, '$'] or [_, '^', .. _, '$'])
+                {
+                    if (text[0] is 't' or 'd' or '^')
+                    {
+                        RegexFilter(text);
+                        return;
+                    }
+                }
+            }
+
+            currentFilterRegex = null;
             currentSearchText = text;
             FilterItems();
         }
@@ -534,7 +678,15 @@ namespace Vintagestory.GameContent
 
                 if (element is not GuiHandbookPage page) continue;
 
-                if (currentCatgoryCode != null && page.CategoryCode != currentCatgoryCode || page.IsDuplicate) continue;
+                if (currentCatgoryCode != null)
+                {
+                    if (currentCatgoryCode == "craftable")
+                    {
+                        if (!page.IsCraftable && page.CategoryCode != "craftable") continue;
+                    }
+                    else if (page.CategoryCode != currentCatgoryCode) continue;
+                }
+                if (page.IsDuplicate) continue;
 
                 var pageText = page.GetPageText();
                 var titleMatches = CountMatches(pageText.Title, regex);
@@ -582,9 +734,34 @@ namespace Vintagestory.GameContent
             foreach (var listItem in weightedListItems) filteredElements.Add(listItem.ListItem);
         }
 
+        private void filterItemsRegex(List<IFlatListItem> elements, List<IFlatListItem> filteredElements, Regex regex, EnumHandbookRegexFilterType filterType)
+        {
+            foreach (var element in elements)
+            {
+                if (element is INestedListItemWithChildren nestedListItem)
+                {
+                    filterItemsRegex(nestedListItem.Children, filteredElements, regex, filterType);
+                    continue;
+                }
+
+                if (element is not GuiHandbookPage page) continue;
+
+                if (page.IsDuplicate) continue;
+
+                string filterString = filterType switch
+                {
+                    EnumHandbookRegexFilterType.Title => page.GetPageText().Title,
+                    EnumHandbookRegexFilterType.Text => page.GetPageText().Text,
+                    _ => page.PageCode
+                };
+
+                if (!string.IsNullOrEmpty(filterString) && regex.IsMatch(filterString)) filteredElements.Add(page);
+            }
+        }
+
         public override void OnRenderGUI(float deltaTime)
         {
-            if (browseHistory.Count == 0 || browseHistory.Peek().SearchText != null)
+            if (browseHistory.Count == 0 || browseHistory.Peek().SearchText != null || browseHistory.Peek().FilterRegex != null)
             {
                 SingleComposer = overviewGui;
             }
@@ -595,12 +772,31 @@ namespace Vintagestory.GameContent
 
             if (SingleComposer == overviewGui)
             {
-                overviewGui.GetButton("backButton").Enabled = browseHistory.Count > 0;
+                overviewGui.GetButton("backButton").Enabled = browseHistory.Count > 1;
+                overviewGui.GetButton("overviewButton").Enabled = browseHistory.Count > 1;
             }
 
             base.OnRenderGUI(deltaTime);
         }
 
+        public override void OnMouseUp(MouseEvent args)
+        {
+            base.OnMouseUp(args);
+            var currentPos = capi.Gui.GetDialogPosition(SingleComposer.DialogName);
+
+            if (capi.Gui.GetDialogPosition(overviewGui.DialogName) != currentPos)
+            {
+                capi.Gui.SetDialogPosition(overviewGui!.DialogName, currentPos);
+                overviewGui.Dispose();
+                initOverviewGui();
+            }
+
+            string detailDialogName = detailViewGui?.DialogName ?? "handbook-detail";
+            if (capi.Gui.GetDialogPosition(detailDialogName) != currentPos)
+            {
+                capi.Gui.SetDialogPosition(detailDialogName, currentPos);
+            }
+        }
 
         public override bool PrefersUngrabbedMouse => true;
 

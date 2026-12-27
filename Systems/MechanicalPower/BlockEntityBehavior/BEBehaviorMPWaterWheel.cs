@@ -6,7 +6,6 @@ using Vintagestory.API.Common;
 using Vintagestory.API.Config;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
-using static OpenTK.Graphics.OpenGL.GL;
 
 #nullable disable
 
@@ -21,16 +20,19 @@ namespace Vintagestory.GameContent.Mechanics
         protected float waterDirection;
         protected BEBehaviorRightClickConstructable bebconstructable;
         protected Vec3f flowVec = new Vec3f();
-        protected bool blocked = false;
+        protected bool blocked;
         protected int diameter = 3;
 
         protected int suitablePowerSourceBlockCount = 0;
         protected float requiresMinFlowSpeed = 1.5f; // A modder will most certainly want to modify waterwheel rapids requirement, so lets add that already
 
+        MechanicalRotor nextRotor;
         private AssetLocation sound;
+
+        public override bool RequiresNetworkTick => true;
         protected override AssetLocation Sound => sound;
         protected override float GetSoundVolume() => 0.5f + 0.5f * flowRate;
-        protected override float Resistance => blocked ? 1 : 0.003f;
+        protected override float Resistance => 0.003f;
         protected override double AccelerationFactor => 0.05d;
         protected override float TargetSpeed => (float)Math.Min(0.3f, flowRate);
         protected override float TorqueFactor => flowRate;
@@ -42,7 +44,8 @@ namespace Vintagestory.GameContent.Mechanics
             ["shaft"] = (null, new()),
             ["hub"] = (null, new()),
             ["wood"] = (null, new()),
-            ["metal"] = (null, new())
+            ["metal"] = (null, new()),
+            ["metalshaft"] = (null, new())
         };
 
         public BEBehaviorMPWaterWheel(BlockEntity blockentity) : base(blockentity) { }
@@ -51,7 +54,7 @@ namespace Vintagestory.GameContent.Mechanics
         {
             bebconstructable = Blockentity.GetBehavior<BEBehaviorRightClickConstructable>();
             bebconstructable?.OnAttemptConstruct = OnAttemptConstruction;
-            facing = BlockFacing.FromCode(Block.Variant["side"]).Opposite;
+            facing = ownFacing.Opposite;
 
             base.Initialize(api, properties);
 
@@ -61,12 +64,38 @@ namespace Vintagestory.GameContent.Mechanics
 
             requiresMinFlowSpeed = properties["requiresMinFlowSpeed"].AsFloat(1.5f);
 
-            bebconstructable.OnShapeChanged += (shape) => Shape = shape;
+            bebconstructable.OnShapeChanged += _ => updateShape(Api.World);
+        }
+
+        public override void OnBlockPlaced(ItemStack byItemStack = null)
+        {
+            base.OnBlockPlaced(byItemStack);
+            updateShape(Api.World);
         }
 
         protected override CompositeShape GetShape()
         {
-            return bebconstructable?.shape;
+            CompositeShape shape = bebconstructable?.shape.Clone();
+            shape?.SelectiveElements = getWheelElements(shape.SelectiveElements);
+            return shape;
+        }
+
+        string[] getWheelElements(string[] elements) => [..elements, ((BlockMPBase)Block).GetShaftElement(PlacedStack)];
+
+        protected override void updateShape(IWorldAccessor worldForResolve)
+        {
+            base.updateShape(worldForResolve);
+            if (bebconstructable?.Api == null || (Block as BlockWaterWheel)?.CollisionShape == null) return;
+
+            refreshRotor(getRotor(Shape.SelectiveElements));
+            nextRotor = null;
+        }
+
+        MechanicalRotor getRotor(string[] elements)
+        {
+            if (rotor != null && elements.AsSpan().SequenceEqual(rotor.Geometry.Source.SelectiveElements)) return rotor;
+            if (nextRotor != null && elements.AsSpan().SequenceEqual(nextRotor.Geometry.Source.SelectiveElements)) return nextRotor;
+            return ((BlockWaterWheel)Block).CreateRotor(Api, Pos, elements);
         }
 
         public override bool TryGetMaterialUvOffset(string textureCode, Vec2f offset)
@@ -76,6 +105,7 @@ namespace Vintagestory.GameContent.Mechanics
             string material = textureCode switch
             {
                 "shaft" => PlacedStack?.Attributes.GetString("wood"),
+                "metalshaft" => PlacedStack?.Attributes.GetString("metal"),
                 "hub" => hubStack?.Collectible?.Variant["metal"],
                 _ => bebconstructable.StoredWildCards.GetValueOrDefault(textureCode)
             };
@@ -91,6 +121,9 @@ namespace Vintagestory.GameContent.Mechanics
         }
 
         public override string GetShaftMaterial(BlockFacing face) => face.Axis == ownFacing.Axis ? BlockMPBase.GetShaftMaterial(PlacedStack) : null;
+
+        // Wheels placed before they were built on an axle have no axle stack and were always wooden.
+        public override EnumMechanicalPowerConnectorFlags ConnectorFlags => PlacedStack?.Block is BlockAxle axle ? axle.ConnectorFlags : EnumMechanicalPowerConnectorFlags.Cross;
 
         public ItemStack GetHubStack() => hubStack?.Collectible == null ? null : hubStack.Clone();
 
@@ -143,13 +176,19 @@ namespace Vintagestory.GameContent.Mechanics
 
         public bool OnAttemptConstruction(IPlayer byPlayer, BlockSelection blockSel)
         {
-            CheckWater(0);
-            if (blocked)
+            if (bebconstructable.IsComplete) return true;
+            if (rotor != null)
             {
-                (Api as ICoreClientAPI)?.TriggerIngameError(this, "waterwheelblocked", Lang.Get("error-wheel-blocked"));
-                return false;
+                string[] elements = getWheelElements(bebconstructable.GetNextShapeElements());
+                nextRotor = getRotor(elements);
+                if (!nextRotor.CanFit(Api.World, UnwrappedAngleRad, collider.Id))
+                {
+                    (Api as ICoreClientAPI)?.TriggerIngameError(this, "waterwheelblocked", Lang.Get("error-wheel-blocked"));
+                    return false;
+                }
             }
 
+            CheckWater(0);
             if (suitablePowerSourceBlockCount == 0)
             {
                 (Api as ICoreClientAPI)?.TriggerIngameError(this, "waterwheelnowater", Lang.Get("error-wheel-nowater"));
@@ -158,9 +197,17 @@ namespace Vintagestory.GameContent.Mechanics
             return true;
         }
 
-        // Checked both server side and client side: client side only to produce suitablePowerSourceBlockCount for the Block Info HUD
         protected void CheckWater(float dt)
         {
+            // Only the block info overlay needs a clearance check while the wheel is stationary.
+            blocked = false;
+            if (dt > 0 && rotor != null && Api is ICoreClientAPI capi && CurrentSpeed == 0 &&
+                capi.World.Player?.CurrentBlockSelection?.Position == Pos && IsMotionLoaded)
+            {
+                double angle = UnwrappedAngleRad;
+                blocked = rotor.GetMotionFraction(Api.World, angle, angle + Math.Tau, collider.Id) < 1;
+            }
+
             bool incomplete = !bebconstructable.IsComplete;
 
             suitablePowerSourceBlockCount = 0;
@@ -170,7 +217,6 @@ namespace Vintagestory.GameContent.Mechanics
             int wheelX = fcw.Normali.X;
             int wheelZ = fcw.Normali.Z;
             FastVec3f axialVec = new FastVec3f(facing.Normalf);
-            blocked = false;
             int radius = diameter / 2;
             if (radius < 1)
             {
@@ -197,30 +243,7 @@ namespace Vintagestory.GameContent.Mechanics
                 dX *= wheelX;
 
                 pos.Set(Pos.X + dX, Pos.Y + dY, Pos.Z + dZ);
-                var block = Api.World.BlockAccessor.GetBlock(pos, BlockLayersAccess.MostSolid);
-                // Figure out which side of the water wheel we are approachin this block from - we will test whether it blocks only on the closest face to the wheel. Stretch goal: it could be the lateral faces as well, or test whether the block blocks waterflow?
-                BlockFacing blockSide = BlockFacing.UP;
-                if (Math.Abs(dY) >= Math.Abs(dX + dZ))
-                {
-                    if (dY > 0) blockSide = BlockFacing.DOWN;
-                }
-                else if (dX == 0)
-                {
-                    blockSide = (dZ > 0) ? BlockFacing.NORTH : BlockFacing.SOUTH;
-                }
-                else
-                {
-                    blockSide = (dX > 0) ? BlockFacing.WEST : BlockFacing.EAST;
-                }
-                if (blockedBy(block, pos, blockSide))
-                {
-                    flowRate = 0;
-                    return;    // NOTE: for waterwheels with radius larger than one, we are not checking whether any inner blocks block the rotation - that should probably be checked also
-                               // also seems better to check for any block with a collision box, e.g. axle is not solid on any side
-                }
-
-                // Apply rotational force
-                if (!block.ForFluidsLayer) block = Api.World.BlockAccessor.GetBlock(pos, BlockLayersAccess.Fluid);    // Need because if there are stones or plants or snowlayer at pos, this will miss the fluid block
+                var block = Api.World.BlockAccessor.GetBlock(pos, BlockLayersAccess.Fluid);
                 if (block is IBlockFlowing waterBlock && !waterBlock.IsStill && getFlowSpeed(block) > requiresMinFlowSpeed)
                 {
                     FastVec3f pushVector = waterBlock.GetPushVector(pos);
@@ -332,6 +355,7 @@ namespace Vintagestory.GameContent.Mechanics
             return block.Attributes?["flowspeed"].AsFloat(0) ?? 0;
         }
 
+        // Kept for mods that check individual block faces.
         protected bool blockedBy(Block block, BlockPos pos, BlockFacing face)
         {
             if (block.SideIsSolid(pos, face.Index))

@@ -55,7 +55,7 @@ namespace Vintagestory.GameContent
         {
             if (voxelHeight == 0) return;
 
-            IStandardShaderProgram prog = api.Render.PreparedStandardShader(pos.X, pos.Y, pos.Z, new Vec4f(1 + glowLevel / 128f, 1 + glowLevel / 128f, 1 + glowLevel / 512f, 1));
+            IStandardShaderProgram prog = api.Render.PreparedStandardShader(pos.X, pos.InternalY, pos.Z, new Vec4f(1 + glowLevel / 128f, 1 + glowLevel / 128f, 1 + glowLevel / 512f, 1));
             prog.ExtraGlow = glowLevel;
 
             IRenderAPI rpi = api.Render;
@@ -65,7 +65,7 @@ namespace Vintagestory.GameContent
 
             prog.ModelMatrix = ModelMat
                 .Identity()
-                .Translate(8 / 16f + pos.X - camPos.X, pos.Y - camPos.Y + voxelHeight / 32f, 8 / 16f + pos.Z - camPos.Z)
+                .Translate(8 / 16f + pos.X - camPos.X, pos.InternalY - camPos.Y + voxelHeight / 32f, 8 / 16f + pos.Z - camPos.Z)
                 .Values
             ;
             prog.ViewMatrix = rpi.CameraMatrixOriginf;
