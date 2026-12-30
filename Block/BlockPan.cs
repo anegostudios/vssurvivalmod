@@ -212,7 +212,7 @@ namespace Vintagestory.GameContent
         {
             handling = EnumHandHandling.PreventDefault;
 
-            if (!firstEvent)
+            if (!firstEvent && (GetBlockMaterialCode(slot.Itemstack) == null || byEntity.Controls.ShiftKey))
             {
                 return;
             }
