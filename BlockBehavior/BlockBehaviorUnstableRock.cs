@@ -285,7 +285,8 @@ namespace Vintagestory.GameContent
 
         private CollapsibleSearchResult searchCollapsible(BlockPos startPos, bool ignoreBeams)
         {
-            var searchResult = getNearestVerticalSupports(api.World, startPos);
+            var sbp = ignoreBeams ? null : api.ModLoader.GetModSystem<ModSystemSupportBeamPlacer>();
+            var searchResult = getNearestVerticalSupports(api.World, startPos, sbp);
             searchResult.NearestSupportDistance = 9999f;
 
             foreach (var pos in searchResult.SupportPositions) 
@@ -293,16 +294,6 @@ namespace Vintagestory.GameContent
                 searchResult.NearestSupportDistance = Math.Min(searchResult.NearestSupportDistance, GameMath.Sqrt(Math.Max(0, pos.HorDistanceSqTo(startPos.X, startPos.Z) - (pos.W - 1))));
             }
 
-            if (ignoreBeams)
-            {
-                searchResult.Instability = Math.Clamp(searchResult.NearestSupportDistance / (float)maxSupportDistance, 0, 99);
-                return searchResult;
-            }
-
-            var sbp = api.ModLoader.GetModSystem<ModSystemSupportBeamPlacer>();
-            double beamDist = sbp.GetStableMostBeam(startPos, out var startend);
-
-            searchResult.NearestSupportDistance = (float)Math.Min(searchResult.NearestSupportDistance, beamDist);
             searchResult.Instability = Math.Clamp(searchResult.NearestSupportDistance / (float)maxSupportDistance, 0, 99);
 
             return searchResult;
@@ -376,17 +367,26 @@ namespace Vintagestory.GameContent
             return unstableBlocks;
         }
 
-        CollapsibleSearchResult getNearestVerticalSupports(IWorldAccessor world, BlockPos startpos)
+        static int supportStrength(IWorldAccessor world, BlockPos pos, ModSystemSupportBeamPlacer sbp)
+        {
+            int strength = getVerticalSupportStrength(world, pos);
+            if (strength > 0 || sbp == null) return strength;
+
+            sbp.GetStableMostBeam(pos, out var beam);
+            return beam == null ? 0 : 1;
+        }
+
+        CollapsibleSearchResult getNearestVerticalSupports(IWorldAccessor world, BlockPos startpos, ModSystemSupportBeamPlacer sbp)
         {
             Queue<BlockPos> bfsQueue = new Queue<BlockPos>();
             bfsQueue.Enqueue(startpos);
-            HashSet<BlockPos> visited = new HashSet<BlockPos>();
+            HashSet<BlockPos> visited = new HashSet<BlockPos> { startpos };
 
             CollapsibleSearchResult res = new CollapsibleSearchResult();
             res.SupportPositions = new List<Vec4i>();
 
             int str;
-            if ((str = getVerticalSupportStrength(world, startpos)) > 0)
+            if ((str = supportStrength(world, startpos, sbp)) > 0)
             {
                 res.SupportPositions.Add(new Vec4i(startpos, str));
                 return res;
@@ -398,9 +398,6 @@ namespace Vintagestory.GameContent
             while (bfsQueue.Count > 0)
             {
                 var ipos = bfsQueue.Dequeue();
-
-                if (visited.Contains(ipos)) continue;
-                visited.Add(ipos);
 
                 for (int i = 0; i < BlockFacing.HORIZONTALS.Length; i++)
                 {
@@ -418,11 +415,13 @@ namespace Vintagestory.GameContent
 
                     if (distSq > maxSupportSearchDistanceSq)
                     {
-                        res.Unconnected = !block.SideIsSolid(blockAccessor, npos, BlockFacing.DOWN.Index);
+                        res.Unconnected &= !block.SideIsSolid(blockAccessor, npos, BlockFacing.DOWN.Index);
                         continue;
                     }
 
-                    if ((str = getVerticalSupportStrength(world, npos)) > 0)
+                    if (!visited.Add(npos)) continue;
+
+                    if ((str = supportStrength(world, npos, sbp)) > 0)
                     {
                         res.Unconnected = false;
                         res.SupportPositions.Add(new Vec4i(npos, str));
@@ -437,7 +436,7 @@ namespace Vintagestory.GameContent
         }
 
 
-        // Lets define: A block vertically suppported, if it has 4 or more solid blocks below it (or has a support beam below)
+        // Lets define: A block vertically suppported, if it has 4 or more solid blocks below it
         public static int getVerticalSupportStrength(IWorldAccessor world, BlockPos npos)
         {
             BlockPos tmppos = new BlockPos(npos.dimension);

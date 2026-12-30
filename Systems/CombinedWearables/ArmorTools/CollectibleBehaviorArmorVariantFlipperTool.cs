@@ -238,6 +238,7 @@ public class CollectibleBehaviorArmorShapeVariantFlipperTool : CollectibleBehavi
         if (flipped)
         {
             bitSlot.MarkDirty();
+            FlipAllInvalid(craftingStand, bitSlot);
         }
     }
 

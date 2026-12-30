@@ -199,6 +199,7 @@ public class CollectibleBehaviorCombinedInventoryShape : CollectibleBehaviorWear
                 return null;
             }
 
+            newShape.RemoveElements(compArmorShape.IgnoreElements);
             newShape.StepParentShape(armorShape, shapePath.ToShortString(), shapePathForLogging?.ToShortString(), capi.Logger, (key, code) => { });
 
             if (compArmorShape.Overlays != null)
@@ -212,6 +213,7 @@ public class CollectibleBehaviorCombinedInventoryShape : CollectibleBehaviorWear
                         continue;
                     }
 
+                    oshape.RemoveElements(overlay.IgnoreElements);
                     newShape.StepParentShape(oshape, overlay.Base.ToShortString(), shapePathForLogging?.ToShortString(), capi.Logger, (key, Code) => { });
                 }
             }

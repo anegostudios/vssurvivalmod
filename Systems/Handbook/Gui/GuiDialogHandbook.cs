@@ -32,11 +32,11 @@ namespace Vintagestory.GameContent
         public float PosY;
     }
 
-    public delegate List<IFlatListItem> OnCreatePagesDelegate();
+    public delegate List<IFlatListItem> OnCreatePagesDelegate<TWorkspace>(TWorkspace workspace);
     public delegate void OnComposePageDelegate(GuiHandbookPage page, GuiComposer detailViewGui, ElementBounds textBounds, ActionConsumable<string> openDetailPageFor);
 
 
-    public class GuiDialogHandbook : GuiDialog
+    public class GuiDialogHandbook<TWorkspace> : GuiDialog
     {
         public override double DrawOrder => 0.2; // Needs to be same as chest container guis so it can be on top of those dialogs if necessary
 
@@ -58,14 +58,15 @@ namespace Vintagestory.GameContent
         public string currentCatgoryCode;
         public override string ToggleKeyCombinationCode => "handbook";
 
-
-        OnCreatePagesDelegate createPageHandlerAsync;
-        OnComposePageDelegate composePageHandler;
+        protected readonly TWorkspace workspace;
+        readonly OnCreatePagesDelegate<TWorkspace> createPageHandlerAsync;
+        readonly OnComposePageDelegate composePageHandler;
 
         public virtual string DialogTitle => "";
 
-        public GuiDialogHandbook(ICoreClientAPI capi, OnCreatePagesDelegate createPageHandlerAsync, OnComposePageDelegate composePageHandler) : base(capi)
+        public GuiDialogHandbook(ICoreClientAPI capi, TWorkspace workspace, OnCreatePagesDelegate<TWorkspace> createPageHandlerAsync, OnComposePageDelegate composePageHandler) : base(capi)
         {
+            this.workspace = workspace;
             this.createPageHandlerAsync = createPageHandlerAsync;
             this.composePageHandler = composePageHandler;
 
@@ -80,7 +81,6 @@ namespace Vintagestory.GameContent
 
             loadEntries();
         }
-
 
         protected virtual void loadEntries()
         {
@@ -181,13 +181,14 @@ namespace Vintagestory.GameContent
                 .EndChildElements()
                 .Compose()
             ;
+            
+            float posY = browseHistory.Peek().PosY;
 
             overviewGui.GetScrollbar("scrollbar").SetHeights(
                 (float)listHeight,
                 (float)overviewGui.GetNestedList("stacklist").insideBounds.fixedHeight
             );
-
-            float posY = browseHistory.Peek().PosY;
+            
             overviewGui.GetScrollbar("scrollbar").CurrentYPosition = posY;
             OnNewScrollbarvalueOverviewPage(posY);
 
@@ -456,7 +457,7 @@ namespace Vintagestory.GameContent
 
             var peek = browseHistory.Peek();
             if (peek.SearchText == null && peek.FilterRegex == null) return;
-            browseHistory.Peek().PosY = overviewGui.GetScrollbar("scrollbar").CurrentYPosition;
+            browseHistory.Peek().PosY = value;
         }
 
         protected void OnNewScrollbarvalueDetailPage(float value)
@@ -467,7 +468,7 @@ namespace Vintagestory.GameContent
 
             var peek = browseHistory.Peek();
             if (peek.SearchText != null || peek.FilterRegex != null) return;
-            peek.PosY = detailViewGui.GetScrollbar("scrollbar").CurrentYPosition;
+            peek.PosY = value;
         }
 
         protected void OnTitleBarClose()
@@ -514,10 +515,9 @@ namespace Vintagestory.GameContent
             return new HashSet<string>();
         }
 
-
         protected virtual void LoadPages_Async()
         {
-            allHandbookListItems.AddRange(createPageHandlerAsync());
+            allHandbookListItems.AddRange(createPageHandlerAsync(workspace));
             loadPageElementsByPageCodes(allHandbookListItems);
 
             loadingPagesAsync = false;

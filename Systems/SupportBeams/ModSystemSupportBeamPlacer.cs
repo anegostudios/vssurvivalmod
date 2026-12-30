@@ -489,10 +489,13 @@ namespace Vintagestory.GameContent
             sbdata?.Beams.Remove(startend);
         }
 
+        const double beamContactTolerance = 1e-5;
+        readonly Cuboidd blockUnderside = new Cuboidd();
+
         public double GetStableMostBeam(BlockPos blockpos, out StartEnd beamstartend)
         {
             var sbdata = GetSbData(blockpos);
-            if (sbdata.Beams == null || sbdata.Beams.Count == 0)
+            if (sbdata?.Beams == null || sbdata.Beams.Count == 0)
             {
                 beamstartend = null;
                 return 99999;
@@ -501,17 +504,37 @@ namespace Vintagestory.GameContent
             double minDistance = 99999;
             StartEnd nearestBeam = null;
 
-            Vec3d point = blockpos.ToVec3d();
+            Vec3d point = blockpos.ToVec3d().Add(0.5, 0, 0.5);
+            blockUnderside.Set(
+                blockpos.X, point.Y - beamContactTolerance, blockpos.Z,
+                blockpos.X + 1, point.Y + beamContactTolerance, blockpos.Z + 1
+            );
+
             foreach (var beam in sbdata.Beams)
             {
-                double len = (beam.Start - beam.End).Length();
-                bool mostlyVertical = len * 1.5 < Math.Abs(beam.End.Y - beam.Start.Y);
+                if (!blockUnderside.IntersectsLineSegment(beam.Start, beam.End)) continue;
 
-                bool stable = mostlyVertical ? (isBeamStableAt(beam.Start) || isBeamStableAt(beam.End)) : (isBeamStableAt(beam.Start) && isBeamStableAt(beam.End));
-                if (!stable) continue;
+                var lower = beam.Start;
+                var upper = beam.End;
+                if (lower.Y > upper.Y)
+                {
+                    lower = beam.End;
+                    upper = beam.Start;
+                }
+
+                double dx = upper.X - lower.X;
+                double dy = upper.Y - lower.Y;
+                double dz = upper.Z - lower.Z;
+                bool mostlyVertical = dy * dy > dx * dx + dz * dz;
+
+                if (!isBeamStableAt(lower) || (!mostlyVertical && !isBeamStableAt(upper))) continue;
 
                 double dist = DistanceToLine(point, beam.Start, beam.End);
-                if (dist < minDistance) minDistance = dist;
+                if (dist < minDistance)
+                {
+                    minDistance = dist;
+                    nearestBeam = beam;
+                }
             }
 
             beamstartend = nearestBeam;
@@ -527,13 +550,20 @@ namespace Vintagestory.GameContent
             return point.DistanceTo(start + bc * param);
         }
 
-        private bool isBeamStableAt(Vec3d start)
+        private bool isBeamStableAt(Vec3d point)
         {
+            double y = Math.Round(point.Y);
+            if (Math.Abs(point.Y - y) > beamContactTolerance) return false;
+
+            var pos = new BlockPos((int)point.X, (int)y, (int)point.Z);
+            if (BlockBehaviorUnstableRock.getVerticalSupportStrength(api.World, pos) > 0) return true;
+
+            bool west = point.X == pos.X;
+            bool north = point.Z == pos.Z;
             return
-                BlockBehaviorUnstableRock.getVerticalSupportStrength(api.World, start.AsBlockPos) > 0 ||
-                BlockBehaviorUnstableRock.getVerticalSupportStrength(api.World, start.Add(-1/16.0, 0, -1 / 16.0).AsBlockPos) > 0 ||
-                BlockBehaviorUnstableRock.getVerticalSupportStrength(api.World, start.Add(1 / 16.0, 0, 1 / 16.0).AsBlockPos) > 0
-            ;
+                (west && BlockBehaviorUnstableRock.getVerticalSupportStrength(api.World, pos.AddCopy(-1, 0, 0)) > 0) ||
+                (north && BlockBehaviorUnstableRock.getVerticalSupportStrength(api.World, pos.AddCopy(0, 0, -1)) > 0) ||
+                (west && north && BlockBehaviorUnstableRock.getVerticalSupportStrength(api.World, pos.AddCopy(-1, 0, -1)) > 0);
         }
 
         public SupportBeamsData GetSbData(BlockPos pos)

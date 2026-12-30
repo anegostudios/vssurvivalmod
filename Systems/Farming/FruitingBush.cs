@@ -100,8 +100,7 @@ public class FruitingBushState
         }
         else Traits = [];
 
-        WildBushState = null;
-        if (tree.HasAttribute("wildBushState")) WildBushState = (EnumFruitingBushHealthState)tree.GetInt("wildBushState");
+        WildBushState = tree.HasAttribute("wildBushState") ? (EnumFruitingBushHealthState)tree.GetInt("wildBushState") : null;
     }
 
     public void ToTreeAttributes(ITreeAttribute tree)

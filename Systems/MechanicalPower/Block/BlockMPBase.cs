@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
@@ -249,7 +250,8 @@ namespace Vintagestory.GameContent.Mechanics
             string materialKey = GetMaterialKey(itemStack);
             if (materialKey == null) return base.GetHeldItemName(itemStack);
 
-            return Lang.GetMatchingIfExists($"{Code.Domain}:block-{Code.Path}-{materialKey}") ?? base.GetHeldItemName(itemStack);
+            object[] materialNames = materialProperties?.GetMaterialValues(itemStack)?.ValuesOrdered.Select(value => (object)Lang.Get("material-" + value)).ToArray() ?? [];
+            return Lang.GetMatchingIfExists($"{Code.Domain}:block-{Code.Path}-{materialKey}", materialNames) ?? base.GetHeldItemName(itemStack);
         }
 
         public override void OnBeforeRender(ICoreClientAPI capi, ItemStack itemstack, EnumItemRenderTarget target, ref ItemRenderInfo renderinfo)

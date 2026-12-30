@@ -1316,7 +1316,7 @@ namespace Vintagestory.GameContent
             capi.World.FrameProfiler.Mark("handbook-recipematch-cookingrecipes");
 
             List<CookingRecipe> pierecipes = [];
-            foreach (CookingRecipe recipe in ObjectCacheUtil.TryGet<CookingRecipe[]>(capi, "handbookpierecipes"))
+            foreach (CookingRecipe recipe in ObjectCacheUtil.TryGet<CookingRecipe[]>(capi, "handbookpierecipes") ?? [])
             {
                 if (recipe.CooksInto?.ResolvedItemStack != null) continue;
                 if (pierecipes.Contains(recipe)) continue;
@@ -2330,7 +2330,11 @@ namespace Vintagestory.GameContent
                     {
                         if (j++ % 2 == 0) components.Add(verticalSpaceSmall); // Reset the component model with a small vertical element every 2nd grid recipe, otherwise horizontal aligment gets messed up
 
-                        var comp = new SlideshowGridRecipeTextComponent(capi, [.. val.Value], 40, EnumFloat.Inline, (cs) => openDetailPageFor(getPageCodeForStack(capi, cs)), allStacks);
+                        Random fixedRand = new(123);
+                        var resolvedRecipes = SlideshowGridRecipeTextComponent.ResolveRecipes(capi, [.. val.Value], allStacks, fixedRand);
+                        if (resolvedRecipes.Count == 0) continue;
+
+                        var comp = new SlideshowGridRecipeTextComponent(capi, resolvedRecipes, 40, EnumFloat.Inline, (cs) => openDetailPageFor(getPageCodeForStack(capi, cs)), allStacks);
                         comp.VerticalAlign = EnumVerticalAlign.Top;
                         comp.PaddingRight = 8;
                         comp.PaddingLeft = TinyPadding * 2 + (1 - j % 2) * 20; // Add horizontal padding for every 2nd grid (i.e. the right hand side one when drawn)
@@ -2733,7 +2737,7 @@ namespace Vintagestory.GameContent
                     if (dstack.Collectible is BlockPie)
                     {
 
-                        List<CookingRecipe> pierecipes = [.. ObjectCacheUtil.TryGet<CookingRecipe[]>(capi, "handbookpierecipes")];
+                        List<CookingRecipe> pierecipes = [.. ObjectCacheUtil.TryGet<CookingRecipe[]>(capi, "handbookpierecipes") ?? []];
 
                         while (pierecipes.Count > 0)
                         {

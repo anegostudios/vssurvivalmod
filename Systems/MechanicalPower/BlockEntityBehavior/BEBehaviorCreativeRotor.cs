@@ -44,10 +44,10 @@ namespace Vintagestory.GameContent.Mechanics
             int dir = byPlayer.Entity.Controls.CtrlKey ? -1 : 1;
 
             if (byPlayer.Entity.Controls.ShiftKey) {
-                speedSetting = GameMath.Mod(speedSetting + dir, 11);
+                speedSetting = GameMath.Mod(speedSetting + dir, 15);
             }
             else {
-                powerSetting = GameMath.Mod(powerSetting + dir, 10);
+                powerSetting = GameMath.Mod(powerSetting + dir, 15);
             }            
 
             Blockentity.MarkDirty(true);
@@ -90,7 +90,7 @@ namespace Vintagestory.GameContent.Mechanics
         {
             powerSetting = tree.GetInt("p");
             speedSetting = tree.GetInt("s");
-            if (powerSetting > 10 || powerSetting < 1) powerSetting = 3;
+            if (powerSetting > 15 || powerSetting < 1) powerSetting = 3;
             base.FromTreeAttributes(tree, world);
         }
 

@@ -154,7 +154,7 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
         // UNLOCK
         bool correctModifier = checkModifiers("Unlock", byEntity, out bool requiresTool);
         IArmorUnlockTool? unlockTool = itemslot.Itemstack?.Collectible.GetCollectibleInterface<IArmorUnlockTool>();
-        if (slotsLocked && correctModifier && unlockTool != null && outerOccupiedSlotConfig != null && unlockTool.CanUnlock(itemslot, interactedSlots.Select(entry => entry.slot), byEntity, this))
+        if (slotsLocked && correctModifier && unlockTool != null && unlockTool.CanUnlock(itemslot, interactedSlots.Select(entry => entry.slot), byEntity, this))
         {
             unlockSlots(byEntity, itemslot, hitPosition, mode, requiresTool, interactedSlots);
             return;
@@ -777,7 +777,7 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
         ICombinedWearable? combinedBehavior = toolSlot.Itemstack?.Collectible.GetCollectibleInterface<ICombinedWearable>();
         if (combinedBehavior == null || toolSlot.Itemstack == null) return;
 
-        combinedBehavior.UncombineBits(toolSlot.Itemstack, this, entity);
+        combinedBehavior.UncombineBits(toolSlot.Itemstack, this, byEntity);
 
         dropAllInvalidBits(byEntity);
 
@@ -1582,7 +1582,8 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
         string[] extraOccupiedSlots = (requirements.ExtraOccupiedSlots ?? []).Append(slotCode).ToArray();
 
         HashSet<int> slotsToOccupy = getInventoryIndexesToOccupy(slotCodes, inventoryLayers, extraOccupiedSlots);
-        HashSet<int> occupiedSlots = getOccupiedInventoryIndexes(slotCodes, container.Inventory, inventoryLayers);
+
+        getOccupiedInventoryIndexesExtraSlots(slotCodes, container.Inventory, inventoryLayers, out Dictionary<int, int> extraSlotsMap, out HashSet<int> occupiedSlots);
 
         Dictionary<int, HashSet<int>> requiredSlotsByLayers = [];
         foreach (string layer in inventoryLayers)
@@ -1720,7 +1721,13 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
                 bool allOccupied = true;
                 foreach (int extraSlotIndex in slotsToOccupy)
                 {
-                    ItemSlot? previousLayerSlot = container.Inventory[extraSlotIndex + layer - 1];
+                    int slotIndexToCheck = extraSlotIndex;
+                    if (extraSlotsMap.TryGetValue(extraSlotIndex, out int actualSlotIndex))
+                    {
+                        slotIndexToCheck = actualSlotIndex;
+                    }
+
+                    ItemSlot? previousLayerSlot = container.Inventory[slotIndexToCheck + layer - 1];
 
                     if (previousLayerSlot == null || previousLayerSlot.Empty || previousLayerSlot.Itemstack?.Collectible?.Code == null) continue;
 
@@ -1744,6 +1751,8 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
             targetSlot = container.Inventory[slotIndex];
 
             resultingLayer = slotIndex % stackDepth;
+
+            break;
         }
 
         if (resultingLayer < 0 && maximumLayer < stackDepth - 1)
@@ -1796,6 +1805,40 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
         }
 
         return occupiedSlots;
+    }
+
+    protected virtual void getOccupiedInventoryIndexesExtraSlots(string[] slotCodes, IInventory inventory, string[] layers, out Dictionary<int, int> extraSlotsMap, out HashSet<int> occupiedSlots)
+    {
+        int stackDepth = layers.Length;
+        extraSlotsMap = [];
+        occupiedSlots = [];
+        for (int inventoryIndex = 0; inventoryIndex < inventory.Count; inventoryIndex++)
+        {
+            int slotIndex = (inventoryIndex / stackDepth) * stackDepth;
+            int slotLayer = inventoryIndex % stackDepth;
+            string slotCode = slotCodes[inventoryIndex];
+
+            ItemStack? bit = inventory[inventoryIndex]?.Itemstack;
+
+            if (bit == null) continue;
+
+            occupiedSlots.Add(inventoryIndex);
+
+            IEnumerable<string> extraOccupiedSlots = getBitExtraSlots(bit, slotCode);
+
+            foreach (string extraOccupiedSlot in extraOccupiedSlots)
+            {
+                for (int extraSlotIndex = slotLayer; extraSlotIndex < slotCodes.Length; extraSlotIndex += stackDepth)
+                {
+                    if (slotCodes[extraSlotIndex] == extraOccupiedSlot)
+                    {
+                        extraSlotsMap[extraSlotIndex] = inventoryIndex;
+                        occupiedSlots.Add(extraSlotIndex);
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     protected virtual HashSet<int> getInventoryIndexesToOccupy(string[] inventorySlots, string[] layers, string[] slotCodes)
@@ -1914,14 +1957,6 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
             bitsModifiers.Add(bitModifiers);
         }
 
-        if (bitsModifiers.Count > 0)
-        {
-            ProtectionModifiers aggregatedModifiers = ProtectionModifiers.Add(bitsModifiers.ToArray());
-
-            infotext.AppendLine();
-            aggregatedModifiers.GetDescription(infotext, player.Api);
-        }
-
         string slotCode = slots.Select(entry => entry.config.Code).First();
         ItemStack? combined = combineBits(false, slotCode, player);
         if (combined != null)
@@ -1935,6 +1970,14 @@ public class EntityBehaviorWearablesCraftingStand : EntityBehaviorContainer, ICu
                 infotext.AppendLine(Lang.Get("armorcraftingstand-stats-header"));
                 stats.GetDescription(infotext, indentation: "  ");
             }
+        }
+
+        if (bitsModifiers.Count > 0)
+        {
+            ProtectionModifiers aggregatedModifiers = ProtectionModifiers.Add(bitsModifiers.ToArray());
+
+            infotext.AppendLine();
+            aggregatedModifiers.GetDescription(infotext, player.Api);
         }
     }
 

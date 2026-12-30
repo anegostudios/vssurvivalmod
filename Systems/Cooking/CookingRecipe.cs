@@ -635,7 +635,7 @@ namespace Vintagestory.GameContent
         /// A unique code for the recipe and meal created.
         /// </summary>
         [DocumentAsJson("Required")]
-        public string? Code;
+        public string Code;
 
         /// <summary>
         /// A list of ingredients for the recipe. Although cooking pots have a maximum of 4 unique entries, there is no limit on the number of potential ingredients.
@@ -814,48 +814,23 @@ namespace Vintagestory.GameContent
             CooksInto?.Resolve(world, sourceForErrorLogging);
         }
 
-        public ItemStack?[] GenerateRandomMeal(ICoreAPI api, ref Dictionary<CookingRecipeIngredient, HashSet<ItemStack?>>? cachedValidStacksByIngredient, ItemStack[]? allstacks, int slots = 4, ItemStack? ingredientStack = null)
+        public ItemStack?[] GenerateRandomMeal(ICoreAPI api, IngredientWithMatchingStacks[]? ingredientsWithMatchinStacks, ItemStack[]? allstacks, int slots = 4, ItemStack? ingredientStack = null)
         {
-            if (Ingredients == null || allstacks == null) return new ItemStack?[slots];
+            if (Ingredients == null) return new ItemStack?[slots];
 
-            var validStacksByIngredient = cachedValidStacksByIngredient;
-
-            if (validStacksByIngredient == null)
+            if (ingredientsWithMatchinStacks == null)
             {
-                validStacksByIngredient = [];
-
-                foreach (var ingredient in Ingredients)
-                {
-                    HashSet<ItemStack?> ingredientStacks = [];
-
-                    ingredient.Resolve(api.World, "handbook meal recipes");
-                    foreach (var astack in allstacks)
-                    {
-                        if (ingredient.GetMatchingStack(astack) is not CookingRecipeStack vstack) continue;
-
-                        ItemStack stack = astack.Clone();
-                        stack.StackSize = vstack.StackSize;
-
-                        if (BlockLiquidContainerBase.GetContainableProps(stack) is WaterTightContainableProps props)
-                        {
-                            // Use ceil to make sure recipe matching works. Truncation breaks it.
-                            // e.g. 1 * 104 * 0.2 = 20.8 -> 21
-                            // Only 20 means CookingRecipe.Matches will fail because it truncates the ratio
-                            stack.StackSize = (int)Math.Ceiling(stack.StackSize * props.ItemsPerLitre * ingredient.PortionSizeLitres);
-                        }
-
-                        ingredientStacks.Add(stack);
-                    }
-
-                    if (ingredient.MinQuantity <= 0) ingredientStacks.Add(null);
-
-                    validStacksByIngredient.Add(ingredient.Clone(), ingredientStacks);
-                }
-
-                cachedValidStacksByIngredient = validStacksByIngredient;
+                if (allstacks == null) return new ItemStack?[slots];
+                ingredientsWithMatchinStacks = IngredientWithMatchingStacks.Resolve(api, this, allstacks, "ingredient for recipe " + Code);
             }
 
-            if (validStacksByIngredient == null) return new ItemStack?[slots];
+            foreach (var entry in ingredientsWithMatchinStacks)
+            {
+                if (entry.Ingredint.MinQuantity > 0 && entry.Stacks.Length == 0)
+                {
+                    return new ItemStack?[slots];
+                }
+            }
 
             List<ItemStack?> randomMeal = new();
 
@@ -863,9 +838,9 @@ namespace Vintagestory.GameContent
             while (!Matches(randomMeal.ToArray()) && limit < 10)
             {
                 limit++;
-                var valIngStacks = new Dictionary<CookingRecipeIngredient, List<ItemStack?>>();
-                foreach (var entry in validStacksByIngredient) valIngStacks.Add(entry.Key.Clone(), entry.Value.ToList());
-                valIngStacks = valIngStacks.OrderBy(x => api.World.Rand.Next()).ToDictionary(item => item.Key, item => item.Value);
+                var valIngStacks = Array.ConvertAll(ingredientsWithMatchinStacks, entry =>
+                    new IngredientWithMatchingStacks { Ingredint = entry.Ingredint.Clone(), Stacks = entry.Stacks });
+                valIngStacks.Shuffle(api.World.Rand);
 
                 CookingRecipeIngredient? requestedIngredient = null;
                 if (ingredientStack != null)
@@ -876,10 +851,10 @@ namespace Vintagestory.GameContent
 
                 randomMeal = new List<ItemStack?>();
 
-                foreach (var entry in valIngStacks.Where(entry => entry.Key.MinQuantity > 0))
+                foreach (var entry in valIngStacks.Where(entry => entry.Ingredint.MinQuantity > 0))
                 {
-                    var ingredient = entry.Key;
-                    var validStacks = entry.Value;
+                    var ingredient = entry.Ingredint;
+                    var validStacks = entry.Stacks;
 
                     if (ingredient.Code == requestedIngredient?.Code)
                     {
@@ -896,14 +871,11 @@ namespace Vintagestory.GameContent
 
                     while (ingredient.MinQuantity > 0)
                     {
-                        randomMeal.Add(validStacks[api.World.Rand.Next(validStacks.Count)]?.Clone());
+                        randomMeal.Add(validStacks[api.World.Rand.Next(validStacks.Length)]?.Clone());
 
                         ingredient.MinQuantity--;
                         ingredient.MaxQuantity--;
                     }
-
-                    if (ingredient.MaxQuantity > 0) validStacks.Add(null);
-                    else valIngStacks.Remove(ingredient);
                 }
 
                 int tries = slots - randomMeal.Count;
@@ -913,12 +885,12 @@ namespace Vintagestory.GameContent
                 {
                     if (api.World.Rand.NextDouble() > 0.25 || tries == requestedTry)
                     {
-                        valIngStacks = valIngStacks.OrderBy(x => api.World.Rand.Next()).ToDictionary(item => item.Key, item => item.Value);
+                        valIngStacks.Shuffle(api.World.Rand);
 
                         foreach (var entry in valIngStacks)
                         {
-                            var ingredient = entry.Key;
-                            var validStacks = entry.Value;
+                            var ingredient = entry.Ingredint;
+                            var validStacks = entry.Stacks;
 
                             if (tries == requestedTry)
                             {
@@ -940,7 +912,7 @@ namespace Vintagestory.GameContent
 
                             if (ingredient.MaxQuantity > 0 && api.World.Rand.NextDouble() < 0.5)
                             {
-                                var stack = validStacks[api.World.Rand.Next(validStacks.Count)];
+                                var stack = validStacks[api.World.Rand.Next(validStacks.Length)];
 
                                 if (stack != null)
                                 {

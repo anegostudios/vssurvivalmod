@@ -478,15 +478,25 @@ namespace Vintagestory.GameContent
             return dummySlot;
         }
 
-        public static ItemStack[] TooltipMealStacks(ICoreAPI api)
+        public static ItemStack[] GetOrCreateTooltipMealStacks(ICoreAPI api)
         {
+            var byRecipe = ObjectCacheUtil.TryGet<Dictionary<string, IngredientWithMatchingStacks[]>>(api, "ingredientWithMatchingStacksByRecipe");
+            if (byRecipe == null) return [];
+
             // We want to create different random meals for all cooking pot and crock variants,
             // We pick out just one random recipe to use for all meals for performance reasons
             return ObjectCacheUtil.GetOrCreate(api, "tooltipMealStacks", () =>
             {
-                CookingRecipe[] recipes = api.GetCookingRecipes().Where(recipe => recipe.CooksInto == null).ToArray();
+                CookingRecipe[] recipes = api.GetCookingRecipes().Where(recipe =>
+                    recipe.CooksInto == null &&
+                    byRecipe.TryGetValue(recipe.Code, out var entries) &&
+                    entries.All(entry => entry.Ingredint.MinQuantity <= 0 || entry.Stacks.Length > 0)
+                ).ToArray();
+
+                if (recipes.Length == 0) return Array.Empty<ItemStack>();
+
                 var selRecipe = recipes[api.World.Rand.Next(recipes.Length)];
-                var possibleStacks = api.World.Collectibles.Select(obj => new ItemStack(obj));
+                
                 List<ItemStack> mealContainers = [];
                 foreach (var block in api.World.Blocks)
                 {
@@ -495,56 +505,15 @@ namespace Vintagestory.GameContent
                     mealContainers.Add(new ItemStack(block));
                 }
 
-                Dictionary<CookingRecipeIngredient, HashSet<ItemStack?>> valStacksByIng = [];
-
-                foreach (var ingredient in selRecipe.Ingredients!)
-                {
-                    HashSet<ItemStack?> ingredientStacks = [];
-
-                    ingredient.Resolve(api.World, "tooltip recipe randomizer");
-                    foreach (var astack in possibleStacks)
-                    {
-                        if (ingredient.GetMatchingStack(astack) is not CookingRecipeStack vstack) continue;
-
-                        ItemStack stack = astack.Clone();
-                        stack.StackSize = vstack.StackSize;
-
-                        if (BlockLiquidContainerBase.GetContainableProps(stack) is WaterTightContainableProps props)
-                        {
-                            stack.StackSize *= (int)(props.ItemsPerLitre * ingredient.PortionSizeLitres);
-                        }
-
-                        ingredientStacks.Add(stack);
-                    }
-
-                    var validStacks = ingredient.ValidStacks.Select(vStack => vStack.ResolvedItemstack).Where(stack => stack != null);
-
-                    foreach (var vstack in validStacks)
-                    {
-                        if (vstack == null) continue;
-                        ItemStack stack = vstack.Clone();
-
-                        if (BlockLiquidContainerBase.GetContainableProps(stack) is WaterTightContainableProps props)
-                        {
-                            stack.StackSize *= (int)(props.ItemsPerLitre * ingredient.PortionSizeLitres);
-                        }
-
-                        ingredientStacks.Add(stack);
-                    }
-
-                    if (ingredient.MinQuantity <= 0) ingredientStacks.Add(null);
-
-                    valStacksByIng.Add(ingredient.Clone(), ingredientStacks);
-                }
+                var cachedValidStacks = byRecipe[selRecipe.Code];
 
                 List<ItemStack> tooltipStacks = [];
                 foreach (var mealStack in mealContainers)
                 {
-                    (mealStack.Block as BlockCookedContainerBase)?.SetContents(selRecipe.Code, mealStack, selRecipe.GenerateRandomMeal(api, ref valStacksByIng, null));
+                    (mealStack.Block as BlockCookedContainerBase)?.SetContents(selRecipe.Code, mealStack, selRecipe.GenerateRandomMeal(api, cachedValidStacks, null));
                     tooltipStacks.Add(mealStack);
                 }
 
-                valStacksByIng = null;
                 return tooltipStacks.ToArray();
             });
         }

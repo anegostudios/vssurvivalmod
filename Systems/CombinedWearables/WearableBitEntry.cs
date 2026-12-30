@@ -1,3 +1,4 @@
+using System;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
 
@@ -15,11 +16,13 @@ public struct WearableBitEntry
     public float HitChance;
     public int LayerIndex;
 
+    private static string[] ignoredAttributesForHash = ["durability"];
+
     public WearableBitEntry(ITreeAttribute slotTree, IWorldAccessor world)
     {
-        Stack = slotTree.GetItemstack("stack");
-        SlotCode = slotTree.GetString("code");
-        LayerCode = slotTree.GetString("layer");
+        Stack = slotTree.GetItemstack("stack") ?? new();
+        SlotCode = slotTree.GetString("code") ?? "";
+        LayerCode = slotTree.GetString("layer") ?? "";
         LayerIndex = slotTree.GetInt("layerIndex");
         HitChance = slotTree.GetFloat("hitchance");
 
@@ -33,5 +36,13 @@ public struct WearableBitEntry
         slotTree.SetString("layer", LayerCode);
         slotTree.SetInt("layerIndex", LayerIndex);
         slotTree.SetFloat("hitchance", HitChance);
+    }
+
+    public override int GetHashCode()
+    {
+        string code = Stack.Collectible.Code.ToString();
+        int attributesHash = Stack.Attributes.GetHashCode(ignoredAttributesForHash);
+
+        return HashCode.Combine(code, attributesHash, SlotCode, LayerCode);
     }
 }

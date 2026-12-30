@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using Vintagestory.API.Client;
@@ -21,7 +20,7 @@ namespace Vintagestory.GameContent
     public class ModSystemSurvivalHandbook : ModSystem
     {
         ICoreClientAPI capi;
-        GuiDialogHandbook dialog;
+        GuiDialogSurvivalHandbook dialog;
 
         public event InitCustomPagesDelegate OnInitCustomPages;
 
@@ -93,9 +92,38 @@ namespace Vintagestory.GameContent
             capi.Logger.VerboseDebug("Done initialising handbook");
         }
 
-        private List<IFlatListItem> onCreatePagesAsync()
+        private List<IFlatListItem> onCreatePagesAsync(LoadCraftableInfoWorkSpace workspace)
         {
+            var handbookallstacks = workspace.handbookallstacks;
             bool doGroupings = capi.Settings.Bool["handbookGroupings"];
+
+            lock (workspace.cacheLock)
+            {
+                if (workspace.ingredientsByRecipe == null)
+                {
+                    workspace.pieRecipes = BlockPie.GetHandbookRecipes(capi, handbookallstacks).ToArray();
+                    Dictionary<string, IngredientWithMatchingStacks[]> iwmsByRecipe = new();
+
+                    var recipes = capi.GetCookingRecipes().Where(recipe => recipe.CooksInto == null).Concat(workspace.pieRecipes);
+
+                    foreach (var recipe in recipes)
+                    {
+                        if (capi.IsShuttingDown) return [];
+
+                        iwmsByRecipe[recipe.Code] = IngredientWithMatchingStacks.Resolve(
+                            capi, recipe, handbookallstacks, "ingredient for recipe " + recipe.Code
+                        );
+                    }
+
+                    workspace.ingredientsByRecipe = iwmsByRecipe;
+
+                    capi.Event.EnqueueMainThreadTask(() =>
+                    {
+                        capi.ObjectCache["handbookpierecipes"] = workspace.pieRecipes;
+                        capi.ObjectCache["ingredientWithMatchingStacksByRecipe"] = iwmsByRecipe;
+                    }, "putrecipestackcache");
+                }
+            }
 
             // This stuff ought to happen via interface, not hardcoded loads
 
@@ -111,17 +139,11 @@ namespace Vintagestory.GameContent
                         Visible = true
                     };
 
-                    CreateCachedMealRecipeStacks(recipe);
-
                     listItems.Add(elem);
                 }
             }
 
-            CookingRecipe[] pieRecipes = ObjectCacheUtil.GetOrCreate(capi, "handbookpierecipes", () =>
-            {
-                return BlockPie.GetHandbookRecipes(capi, ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks")).ToArray();
-            });
-            foreach (var recipe in pieRecipes)
+            foreach (var recipe in workspace.pieRecipes)
             {
                 if (capi.IsShuttingDown) break;
 
@@ -130,13 +152,11 @@ namespace Vintagestory.GameContent
                     Visible = true
                 };
 
-                CreateCachedMealRecipeStacks(recipe);
-
                 listItems.Add(elem);
             }
 
             Dictionary<string, INestedListItemWithChildren> nestedListItemsByCode = [];
-            foreach (ItemStack stack in ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks"))
+            foreach (ItemStack stack in handbookallstacks)
             {
                 if (capi.IsShuttingDown) break;
 
@@ -190,7 +210,7 @@ namespace Vintagestory.GameContent
                     bh.OnLoaded(capi);
                     obj.CollectibleBehaviors = obj.CollectibleBehaviors.Append(bh);
                 }
-
+                
                 List<ItemStack> stacks = obj.GetHandBookStacks(capi);
                 if (stacks == null) continue;
 
@@ -214,44 +234,8 @@ namespace Vintagestory.GameContent
             return allstacks;
         }
 
-        protected void CreateCachedMealRecipeStacks(CookingRecipe recipe)
-        {
-            ObjectCacheUtil.GetOrCreate(capi, "valstacksbying-" + recipe.Code, () =>
-            {
-                Dictionary<CookingRecipeIngredient, HashSet<ItemStack>> valStacksByIng = [];
 
-                foreach (var ingredient in recipe.Ingredients)
-                {
-                    HashSet<ItemStack> ingredientStacks = [];
-
-                    ingredient.Resolve(capi.World, "handbook meal recipes");
-                    foreach (var astack in ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks"))
-                    {
-                        if (ingredient.GetMatchingStack(astack) is not CookingRecipeStack vstack) continue;
-
-                        ItemStack stack = astack.Clone();
-                        stack.StackSize = vstack.StackSize;
-
-                        if (BlockLiquidContainerBase.GetContainableProps(stack) is WaterTightContainableProps props)
-                        {
-                            // Use ceil to make sure recipe matching works. Truncation breaks it.
-                            // e.g. 1 * 104 * 0.2 = 20.8 -> 21
-                            // Only 20 means CookingRecipe.Matches will fail because it truncates the ratio
-                            stack.StackSize = (int)Math.Ceiling(stack.StackSize * props.ItemsPerLitre * ingredient.PortionSizeLitres);
-                        }
-
-                        ingredientStacks.Add(stack);
-                    }
-
-                    if (ingredient.MinQuantity <= 0) ingredientStacks.Add(null);
-
-                    valStacksByIng.Add(ingredient.Clone(), ingredientStacks);
-                }
-
-                return valStacksByIng;
-            });
-        }
-
+        
 
         private bool OnSurvivalHandbookHotkey(KeyCombination key)
         {

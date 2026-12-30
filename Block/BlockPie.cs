@@ -746,10 +746,12 @@ namespace Vintagestory.GameContent
             };
         }
 
-        private static void AddRandomIngredients(IWorldAccessor world, ref List<ItemStack?> pie, CookingRecipe recipe, string ingredientCode, ref Dictionary<CookingRecipeIngredient, List<ItemStack?>> valIngStacks, ref CookingRecipeIngredient? requestedIngredient, ItemStack? requestedIngredientStack)
+        private static void AddRandomIngredients(IWorldAccessor world, ref List<ItemStack?> pie, CookingRecipe recipe, string ingredientCode, IngredientWithMatchingStacks[] valIngStacks, ref CookingRecipeIngredient? requestedIngredient, ItemStack? requestedIngredientStack)
         {
             if (pie.Count >= 6) return;
-            (CookingRecipeIngredient ingredient, List<ItemStack?> validStacks) = valIngStacks.FirstOrDefault(entry => entry.Key.Code == ingredientCode);
+            IngredientWithMatchingStacks iwms = valIngStacks.FirstOrDefault(entry => entry.Ingredint.Code == ingredientCode);
+            var ingredient = iwms.Ingredint.Clone();
+            var validStacks = iwms.Stacks;
 
             // Try to fulfill the ingredient request
             if (ingredient.Code == requestedIngredient?.Code)
@@ -776,26 +778,26 @@ namespace Vintagestory.GameContent
             // Only fillings need the code below here for filtering, so we skip the list copying for crusts and toppings.
             if (ingredientCode != "filling")
             {
-                var randStack = validStacks.ElementAtOrDefault(world.Rand.Next(validStacks.Count));
+                var randStack = validStacks.ElementAtOrDefault(world.Rand.Next(validStacks.Length));
                 if (randStack == null) return;
                 pie.Add(randStack.Clone());
                 return;
             }
 
-            List<ItemStack?> filteredValidStacks = validStacks;
+            var filteredValidStacks = validStacks;
             string recipeCode = recipe.Code?.Split("-").ElementAtOrDefault(1) ?? "";
             while (ingredient.MinQuantity > 0)
             {
-                if (filteredValidStacks.Count > 0)
+                if (filteredValidStacks.Length > 0)
                 {
-                    ItemStack? stack = filteredValidStacks[world.Rand.Next(filteredValidStacks.Count)]?.Clone();
+                    ItemStack? stack = filteredValidStacks[world.Rand.Next(filteredValidStacks.Length)]?.Clone();
                     // Get the list of codes for this ingredient that can be filtered out
                     string[] ingredientCodes = InPieProperties.ReadFrom(stack)!.MixingCodes.Where(code => code != recipeCode)?.ToArray() ?? [];
                     // Remove all the other ingredients that share any codes
-                    filteredValidStacks = filteredValidStacks.Where(stack => !InPieProperties.ReadFrom(stack)!.MixingCodes.Intersect(ingredientCodes).Any()).ToList();
+                    filteredValidStacks = filteredValidStacks.Where(stack => !InPieProperties.ReadFrom(stack)!.MixingCodes.Intersect(ingredientCodes).Any()).ToArray();
                     pie.Add(stack);
                 }
-                else pie.Add(validStacks[world.Rand.Next(validStacks.Count)]?.Clone());
+                else pie.Add(validStacks[world.Rand.Next(validStacks.Length)]?.Clone());
 
                 ingredient.MinQuantity--;
                 ingredient.MaxQuantity--;
@@ -803,33 +805,12 @@ namespace Vintagestory.GameContent
         }
 
         // NOTE: This method can return an array of 6 nulls if there is a coding error, so check it before using SetContents to avoid accidentally removing contents entirely.
-        public static ItemStack?[] GenerateRandomPie(ICoreAPI api, ref Dictionary<CookingRecipeIngredient, HashSet<ItemStack?>>? cachedValidStacksByIngredient, CookingRecipe recipe, ItemStack? ingredientStack = null)
+        public static ItemStack?[] GenerateRandomPie(ICoreClientAPI api, IngredientWithMatchingStacks[]? ingredientsWithMatchinStacks, CookingRecipe recipe, ItemStack? ingredientStack = null)
         {
             if (recipe.Ingredients == null) return new ItemStack?[6];
 
-            var validStacksByIngredient = cachedValidStacksByIngredient;
-
-            if (validStacksByIngredient == null)
-            {
-                validStacksByIngredient = [];
-
-                foreach (var ingredient in recipe.Ingredients)
-                {
-                    ingredient.Resolve(api.World, "handbook meal recipes");
-                    HashSet<ItemStack?> ingredientStacks = [..ingredient.ValidStacks.Select(stack => stack.ResolvedItemstack)];
-
-                    if (ingredient.MinQuantity <= 0) ingredientStacks.Add(null);
-
-                    validStacksByIngredient.Add(ingredient.Clone(), ingredientStacks);
-                }
-
-                cachedValidStacksByIngredient = validStacksByIngredient;
-            }
-
-            var valIngStacks = new Dictionary<CookingRecipeIngredient, List<ItemStack?>>();
-            foreach ((var ingred, var stacks) in validStacksByIngredient) valIngStacks.Add(ingred.Clone(), stacks.ToList());
-            valIngStacks = valIngStacks.OrderBy(_ => api.World.Rand.Next()).ToDictionary(item => item.Key, item => item.Value);
-
+            ingredientsWithMatchinStacks ??= IngredientWithMatchingStacks.ResolveNoWildcards(api, recipe, "ingredient for recipe " + recipe.Code);
+            var valIngStacks = ((IngredientWithMatchingStacks[])ingredientsWithMatchinStacks.Clone()).Shuffle(api.World.Rand);
 
             CookingRecipeIngredient? requestedIngredient = null;
             if (ingredientStack != null)
@@ -839,10 +820,10 @@ namespace Vintagestory.GameContent
             }
 
             List<ItemStack?> randomPie = [];
-            AddRandomIngredients(api.World, ref randomPie, recipe, "dough", ref valIngStacks, ref requestedIngredient, ingredientStack);
-            AddRandomIngredients(api.World, ref randomPie, recipe, "filling", ref valIngStacks, ref requestedIngredient, ingredientStack);
-            AddRandomIngredients(api.World, ref randomPie, recipe, "crust", ref valIngStacks, ref requestedIngredient, ingredientStack);
-            AddRandomIngredients(api.World, ref randomPie, recipe, "topping", ref valIngStacks, ref requestedIngredient, ingredientStack);
+            AddRandomIngredients(api.World, ref randomPie, recipe, "dough", valIngStacks, ref requestedIngredient, ingredientStack);
+            AddRandomIngredients(api.World, ref randomPie, recipe, "filling", valIngStacks, ref requestedIngredient, ingredientStack);
+            AddRandomIngredients(api.World, ref randomPie, recipe, "crust", valIngStacks, ref requestedIngredient, ingredientStack);
+            AddRandomIngredients(api.World, ref randomPie, recipe, "topping", valIngStacks, ref requestedIngredient, ingredientStack);
             if (randomPie.Count == 5) randomPie.Add(null);
 
             if (randomPie.Count != 6)

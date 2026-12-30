@@ -94,7 +94,7 @@ namespace Vintagestory.GameContent
             }
             else
             {
-                dummySlot = new(new(BlockMeal.RandomMealBowl(capi)), unspoilableInventory);
+                dummySlot = new(null, unspoilableInventory);
             }
 
             Title = Lang.Get(isPie ? ("pie-" + recipe.Code + "-perfect") : ("mealrecipe-name-" + recipe.Code));
@@ -138,14 +138,19 @@ namespace Vintagestory.GameContent
             float size = (float)GuiElement.scaled(25);
             float pad = (float)GuiElement.scaled(10);
 
-            IBlockMealContainer? mealBlock = dummySlot.Itemstack?.Collectible as IBlockMealContainer;
-
             if ((secondsVisible -= dt) <= 0)
             {
                 secondsVisible = 1;
                 if (!isPie) dummySlot.Itemstack = new(BlockMeal.RandomMealBowl(capi));
-                var cachedValidStacks = ObjectCacheUtil.TryGet<Dictionary<CookingRecipeIngredient, HashSet<ItemStack?>>?>(capi, "valstacksbying-" + Recipe.Code);
-                mealBlock?.SetContents(Recipe.Code, dummySlot.Itemstack!, isPie ? BlockPie.GenerateRandomPie(capi, ref cachedValidStacks, Recipe) : Recipe.GenerateRandomMeal(capi, ref cachedValidStacks, ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks"), slots));
+                var cachedValidStacks = ObjectCacheUtil.TryGet<Dictionary<string, IngredientWithMatchingStacks[]>>(capi, "ingredientWithMatchingStacksByRecipe")?.GetValueOrDefault(Recipe.Code);
+
+                IBlockMealContainer? mealBlock = dummySlot.Itemstack?.Collectible as IBlockMealContainer;
+                mealBlock?.SetContents(
+                    Recipe.Code,
+                    dummySlot.Itemstack!,
+                    isPie ? BlockPie.GenerateRandomPie(capi, cachedValidStacks, Recipe) : Recipe.GenerateRandomMeal(capi, cachedValidStacks, ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks"), slots)
+                );
+
                 if (isPie) dummySlot.Itemstack?.Attributes.SetString("topCrustType", BlockPie.GetRandomCrustType(capi.World));
             }
 
@@ -200,7 +205,7 @@ namespace Vintagestory.GameContent
 
         protected void addGeneralInfo(ICoreClientAPI capi, ItemStack[] allStacks, List<RichTextComponentBase> components)
         {
-            ItemStack mealBlock = dummySlot.Itemstack!.Clone();
+            ItemStack mealBlock = dummySlot.Itemstack?.Clone() ?? new ItemStack(BlockMeal.RandomMealBowl(capi));
 
             components.Add(new MealstackTextComponent(capi, mealBlock, Recipe, 100, EnumFloat.Left, null, slots, isPie) { PaddingRight = GuiElement.scaled(10), offX = -8 });
             components.AddRange(VtmlUtil.Richtextify(capi, Title + "\n", CairoFont.WhiteSmallishText()));

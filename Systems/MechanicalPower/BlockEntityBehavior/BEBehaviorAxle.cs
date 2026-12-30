@@ -22,6 +22,7 @@ namespace Vintagestory.GameContent.Mechanics
 
         // Spur gear discs mounted on the axle ends.
         readonly HostedSpurGears hostedGears = new("spurGear");
+        SmallBoolArray meshAlongX;
 
         AssetLocation axleStandLocWest, axleStandLocEast;
         CompositeShape axleshape = null;
@@ -46,6 +47,7 @@ namespace Vintagestory.GameContent.Mechanics
             if (api.Side == EnumAppSide.Client)
             {
                 capi = api as ICoreClientAPI;
+                hostedGears.AlignTeeth(manager, this);
             }
         }
 
@@ -214,6 +216,7 @@ namespace Vintagestory.GameContent.Mechanics
             }
 
             updateShape(Api.World);
+            gearBlock.AlignTeeth(manager, this, face);
             Blockentity.MarkDirty(true);
             Api.World.BlockAccessor.MarkBlockDirty(Position);
             return true;
@@ -291,7 +294,7 @@ namespace Vintagestory.GameContent.Mechanics
         {
             if (Network != null)
             {
-                manager?.OnNodeRemoved(this);
+                if (Api.Side == EnumAppSide.Server) RebuildNetworks(GetConnectedNetworks());
                 return;
             }
 
@@ -467,7 +470,10 @@ namespace Vintagestory.GameContent.Mechanics
 
             foreach (BlockFacing face in BlockFacing.ALLFACES)
             {
-                CompositeShape gearShape = hostedGears.GetFaceShape(world, face, getHostedDiscPhaseDeg(face));
+                BlockSpurGear disc = hostedGears.GetDiscBlock(face);
+                if (disc == null) continue;
+
+                CompositeShape gearShape = hostedGears.GetFaceShape(world, face, disc.GetMeshPhaseDeg(Position, face, meshAlongX[face.Index]));
                 if (gearShape != null) overlays.Add(gearShape);
             }
 
@@ -475,20 +481,20 @@ namespace Vintagestory.GameContent.Mechanics
             return shape;
         }
 
-        float getHostedDiscPhaseDeg(BlockFacing face)
+        public void SetMeshAxis(BlockFacing face, bool alongX)
         {
-            int teeth = hostedGears.GetToothCount(face);
-            if (teeth <= 0) return 0f;
+            if (meshAlongX[face.Index] == alongX) return;
 
-            float meshPhase = hostedGears.GetDiscBlock(face)?.MeshPhaseDeg ?? 0f;
-            return 180f / teeth * (Position.X % 32 + Position.Y % 32 + Position.Z % 32) + meshPhase;
+            meshAlongX[face.Index] = alongX;
+            updateShape(Api.World);
         }
 
         public override void FromTreeAttributes(ITreeAttribute tree, IWorldAccessor worldAccessForResolve)
         {
             base.FromTreeAttributes(tree, worldAccessForResolve);
-            hostedGears.FromTreeAttributes(tree, worldAccessForResolve);
+            bool gearsChanged = hostedGears.FromTreeAttributes(tree, worldAccessForResolve);
             updateShape(worldAccessForResolve);
+            if (gearsChanged) hostedGears.AlignTeeth(manager, this);
         }
 
         public override void ToTreeAttributes(ITreeAttribute tree)

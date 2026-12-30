@@ -140,15 +140,13 @@ public class CollectibleBehaviorCombinedArmor : CollectibleBehavior, ICustomArmo
 
         if (slot.Itemstack == null || api == null) return [];
 
-        double randomNumber = (float)api.World.Rand.NextDouble();
-
         Dictionary<string, float> hitChances = getHitChances(slot.Itemstack, combinedWearable);
 
         if (hitChances.Count == 0) return [];
 
         float totalHitChance = hitChances.Sum(entry => entry.Value);
 
-        randomNumber = randomNumber * totalHitChance;
+        double randomNumber = (float)api.World.Rand.NextDouble() * totalHitChance;
 
         float cumulativeHitChace = 0;
         string? targetSlotCode = null;
@@ -167,7 +165,7 @@ public class CollectibleBehaviorCombinedArmor : CollectibleBehavior, ICustomArmo
 
         hitSlotCode = targetSlotCode;
 
-        IEnumerable<WearableBitEntry> bits = retrieveBitsWithExtraSlots(slot.Itemstack, combinedWearable);
+        IEnumerable<WearableBitEntry> bits = combinedWearable.RetrieveBits(slot.Itemstack);
 
         return bits;
     }
@@ -183,57 +181,25 @@ public class CollectibleBehaviorCombinedArmor : CollectibleBehavior, ICustomArmo
             return result;
         }
 
-        IEnumerable<WearableBitEntry> pieces = retrieveBitsWithExtraSlots(carrier, combinedWearable);
+        IEnumerable<WearableBitEntry> bits = combinedWearable.RetrieveBits(carrier);
 
         result = [];
 
-        foreach (WearableBitEntry entry in pieces)
+        foreach (WearableBitEntry bit in bits)
         {
-            if (result.TryGetValue(entry.SlotCode, out float chance))
+            if (result.TryGetValue(bit.SlotCode, out float chance))
             {
-                result[entry.SlotCode] = Math.Max(entry.HitChance, chance);
+                result[bit.SlotCode] = Math.Max(bit.HitChance, chance);
             }
             else
             {
-                result[entry.SlotCode] = entry.HitChance;
+                result[bit.SlotCode] = bit.HitChance;
             }
         }
 
         hitChancesCache[hashKey] = result;
 
         return result;
-    }
-
-    protected virtual IEnumerable<WearableBitEntry> retrieveBitsWithExtraSlots(ItemStack carrier, ICombinedWearable combinedWearable)
-    {
-        IEnumerable<WearableBitEntry> pieces = combinedWearable.RetrieveBits(carrier);
-
-        List<WearableBitEntry> extraSlotPieces = [];
-
-        foreach (WearableBitEntry entry in pieces)
-        {
-            IEnumerable<string> extraOccupiedSlots = getBitExtraSlots(entry.Stack, entry.SlotCode);
-
-            foreach (string extraSlotCode in extraOccupiedSlots)
-            {
-                WearableBitEntry extraSlotEntry = entry;
-                extraSlotEntry.SlotCode = extraSlotCode;
-                extraSlotPieces.Add(extraSlotEntry);
-            }
-        }
-
-        pieces = pieces.Concat(extraSlotPieces);
-
-        return pieces.OrderBy(entry => entry.SlotCode);
-    }
-
-    protected virtual IEnumerable<string> getBitExtraSlots(ItemStack bit, string slotCode)
-    {
-        CollectibleBehaviorAttachableBit? provider = bit.Collectible.GetBehavior<CollectibleBehaviorAttachableBit>();
-
-        if (provider == null) return [];
-
-        return provider.GetRequirements(slotCode).ExtraOccupiedSlots ?? [];
     }
 
     protected virtual ProtectionModifiers getProtectionModifiersForSlot(IEnumerable<WearableBitEntry> bits, int attributesHash)
@@ -252,14 +218,14 @@ public class CollectibleBehaviorCombinedArmor : CollectibleBehavior, ICustomArmo
             List<ProtectionModifiers> protectionModifiersInSlot = [];
             float hitChance = 0;
 
-            foreach (WearableBitEntry entry in bits.Where(bit => bit.SlotCode == slot))
+            foreach (WearableBitEntry bit in bits.Where(bit => bit.SlotCode == slot))
             {
-                if (entry.Stack.Collectible?.GetCollectibleBehavior<CollectibleBehaviorArmorBitStats>(true) is not CollectibleBehaviorArmorBitStats bitModifiersProvider) continue;
+                if (bit.Stack.Collectible?.GetCollectibleBehavior<CollectibleBehaviorArmorBitStats>(true) is not CollectibleBehaviorArmorBitStats bitModifiersProvider) continue;
 
-                ProtectionModifiers bitModifiers = bitModifiersProvider.GetArmorBitProtectionModifiers(entry.Stack, entry.SlotCode, entry.LayerCode) ?? new();
+                ProtectionModifiers bitModifiers = bitModifiersProvider.GetArmorBitProtectionModifiers(bit.Stack, bit.SlotCode, bit.LayerCode) ?? new();
 
-                int durability = entry.Stack.Collectible.GetRemainingDurability(entry.Stack);
-                int maxDurability = entry.Stack.Collectible.GetMaxDurability(entry.Stack);
+                int durability = bit.Stack.Collectible.GetRemainingDurability(bit.Stack);
+                int maxDurability = bit.Stack.Collectible.GetMaxDurability(bit.Stack);
                 bool broken = maxDurability > 0 && durability <= 0;
 
                 if (!broken)
@@ -267,9 +233,9 @@ public class CollectibleBehaviorCombinedArmor : CollectibleBehavior, ICustomArmo
                     protectionModifiersInSlot.Add(bitModifiers);
                 }
 
-                if (!broken && entry.HitChance > hitChance)
+                if (!broken && bit.HitChance > hitChance)
                 {
-                    hitChance = entry.HitChance;
+                    hitChance = bit.HitChance;
                 }
             }
 
@@ -292,13 +258,13 @@ public class CollectibleBehaviorCombinedArmor : CollectibleBehavior, ICustomArmo
             return new();
         }
 
-        IEnumerable<WearableBitEntry> pieces = retrieveBitsWithExtraSlots(slot.Itemstack, combinedWearable);
+        IEnumerable<WearableBitEntry> bits = combinedWearable.RetrieveBits(slot.Itemstack);
 
-        if (!pieces.Any()) return new();
+        if (!bits.Any()) return new();
 
         int attributesHash = combinedWearable.GetBitsCacheKey(slot.Itemstack);
 
-        return getProtectionModifiersForSlot(pieces, attributesHash);
+        return getProtectionModifiersForSlot(bits, attributesHash);
     }
 
     protected virtual string getItemDescrition(ItemSlot inSlot, IWorldAccessor world, bool withDebugInfo)
@@ -314,19 +280,17 @@ public class CollectibleBehaviorCombinedArmor : CollectibleBehavior, ICustomArmo
             return description;
         }
 
-        StringBuilder dsc = new();
+        StringBuilder descriptionBuilder = new();
 
         ProtectionModifiers protectionModifiers = getProtectionModifiers(inSlot);
         if (protectionModifiers.ProtectionTiers.Count > 0)
         {
-            dsc.AppendLine();
-            protectionModifiers.GetDescription(dsc, world.Api);
+            descriptionBuilder.AppendLine();
+            protectionModifiers.GetDescription(descriptionBuilder, world.Api);
         }
 
-        string result = dsc.ToString();
-
-        itemDesciptionCache[cacheKey] = result;
-
-        return result;
+        description = descriptionBuilder.ToString();
+        itemDesciptionCache[cacheKey] = description;
+        return description;
     }
 }

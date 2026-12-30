@@ -1,4 +1,4 @@
-﻿using Vintagestory.API.MathTools;
+using Vintagestory.API.MathTools;
 using Vintagestory.API.Client;
 using Vintagestory.API.Config;
 using Vintagestory.API.Common;
@@ -49,11 +49,11 @@ namespace Vintagestory.GameContent
             searchWeightOffset = handbookAttr["searchWeightOffset"].AsFloat();
         }
 
-        public void LoadCraftableInformation(ICoreClientAPI capi)
+        public void LoadCraftableInformation(ICoreClientAPI capi, ItemStack[] stacks)
         {
             var handbookAttr = Stack.ItemAttributes?["handbook"];
             if (handbookAttr?["isCraftable"].Exists == true) isCraftable = handbookAttr.IsTrue("isCraftable");
-            else isCraftable |= ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookrecipeoutputstacks").Contains(cStack => cStack.Equals(capi.World, Stack, GlobalConstants.IgnoredStackAttributes));
+            else isCraftable |= stacks.Contains(cStack => cStack.Equals(capi.World, Stack, GlobalConstants.IgnoredStackAttributes));
         }
 
         public static string PageCodeForStack(ItemStack stack)

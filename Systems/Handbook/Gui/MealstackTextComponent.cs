@@ -60,8 +60,9 @@ namespace Vintagestory.API.Client
             if (dummySlot.Itemstack?.Collectible is IBlockMealContainer meal)
             {
                 if (isPie) dummySlot.Itemstack.Attributes.SetString("topCrustType", BlockPie.GetRandomCrustType(capi.World));
-                var cachedValidStacks = ObjectCacheUtil.TryGet<Dictionary<CookingRecipeIngredient, HashSet<ItemStack?>>?>(capi, "valstacksbying-" + recipe.Code);
-                meal.SetContents(recipe.Code!, dummySlot.Itemstack, isPie ? BlockPie.GenerateRandomPie(capi, ref cachedValidStacks, recipe, ingredient) : recipe.GenerateRandomMeal(capi, ref cachedValidStacks, ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks"), slots, ingredient));
+
+                var cachedValidStacks = ObjectCacheUtil.TryGet<Dictionary<string, IngredientWithMatchingStacks[]>>(api, "ingredientWithMatchingStacksByRecipe")?.GetValueOrDefault(recipe.Code);
+                meal.SetContents(recipe.Code!, dummySlot.Itemstack, isPie ? BlockPie.GenerateRandomPie(capi, cachedValidStacks, recipe, ingredient) : recipe.GenerateRandomMeal(capi, cachedValidStacks, ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks"), slots, ingredient));
 
                 if (dummySlot.Itemstack.Collectible is BlockPie)
                 {
@@ -127,8 +128,8 @@ namespace Vintagestory.API.Client
                 secondsVisible = 1;
                 if (RandomBowlBlock && !isPie) dummySlot.Itemstack = new(BlockMeal.RandomMealBowl(capi));
 
-                var cachedValidStacks = ObjectCacheUtil.TryGet<Dictionary<CookingRecipeIngredient, HashSet<ItemStack?>>?>(capi, "valstacksbying-" + recipe.Code);
-                mealBlock.SetContents(recipe.Code!, dummySlot.Itemstack!, isPie ? BlockPie.GenerateRandomPie(capi, ref cachedValidStacks, recipe, ingredient) : recipe.GenerateRandomMeal(capi, ref cachedValidStacks, ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks"), slots, ingredient));
+                var cachedValidStacks = ObjectCacheUtil.TryGet<Dictionary<string, IngredientWithMatchingStacks[]>>(api, "ingredientWithMatchingStacksByRecipe")?.GetValueOrDefault(recipe.Code);
+                mealBlock.SetContents(recipe.Code!, dummySlot.Itemstack!, isPie ? BlockPie.GenerateRandomPie(capi, cachedValidStacks, recipe, ingredient) : recipe.GenerateRandomMeal(capi, cachedValidStacks, ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks"), slots, ingredient));
                 if (isPie) dummySlot.Itemstack!.Attributes.SetString("topCrustType", BlockPie.GetRandomCrustType(capi.World));
             }
 

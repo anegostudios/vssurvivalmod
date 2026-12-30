@@ -83,12 +83,12 @@ public class ItemEntityMoverTool : Item, IHeldItemOnMouseWheel
             },
             new()
             {
-                ActionLangCode = Lang.Get("Mouse wheel to adjust entity distance (hold 'Shift' precise distance"),
+                ActionLangCode = Lang.Get("heldhelp-entitymover-distance"),
                 MouseButton = EnumMouseButton.Wheel
             },
             new()
             {
-                ActionLangCode = Lang.Get("Mouse wheel + Sprint to rotate"),
+                ActionLangCode = Lang.Get("heldhelp-entitymover-rotate"),
                 MouseButton = EnumMouseButton.Wheel
             }
         ];

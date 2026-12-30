@@ -19,6 +19,8 @@ namespace Vintagestory.GameContent.Mechanics
             MaterialProperties = MechanicalMaterialProperties.Load(api, this, Textures);
             materialNameCode = Attributes?["materialNameCode"].AsString();
             base.OnLoaded(api);
+            
+            MaterialProperties?.AddAllTypesToCreativeInventory(api);
         }
 
         public override void OnUnloaded(ICoreAPI api)

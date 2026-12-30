@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Config;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Util;
@@ -14,6 +15,7 @@ namespace Vintagestory.GameContent.Mechanics
     public class BEBehaviorMPSpurGear : BEBehaviorMPBase, IRotatable
     {
         const float frictionResistance = 0.0005f;
+        const int pinionDistance = 2;
         public BlockFacing Facing => spurBlock?.SpurFacing ?? BlockFacing.FromFirstLetter(Block.Variant["orientation"][0]);
         BlockSpurGear spurBlock => Block as BlockSpurGear;
         int toothCount => spurBlock?.ToothCount ?? 16;
@@ -21,6 +23,7 @@ namespace Vintagestory.GameContent.Mechanics
         // Extra discs belong to arbors that share this cell.
         readonly HostedSpurGears extraDiscs = new("extraSpur");
 
+        SmallBoolArray meshAlongX;
         float angleOffset;
         public override float AngleRad => base.AngleRad + angleOffset;
 
@@ -34,6 +37,8 @@ namespace Vintagestory.GameContent.Mechanics
             resolveThroughShaftRenderBlock(api.World);
 
             angleOffset = getAngleOffset();
+            spurBlock?.AlignTeeth(manager, this, Facing);
+            extraDiscs.AlignTeeth(manager, this);
 
             AxisSign = [0, 0, 0];
             switch (Facing.Index)
@@ -159,6 +164,7 @@ namespace Vintagestory.GameContent.Mechanics
             }
 
             updateShape(Api.World);
+            discBlock.AlignTeeth(manager, this, face);
             Blockentity.MarkDirty(true);
             Api.World.BlockAccessor.MarkBlockDirty(Position);
             RefreshPowerConnections(face);
@@ -284,17 +290,25 @@ namespace Vintagestory.GameContent.Mechanics
         public float GetDiscRenderAngle(BlockFacing face, BEBehaviorMPAxle axleBeh)
         {
             float angle = axleBeh?.AngleRad ?? base.AngleRad;
-            return angle + getDiscAngleOffset(face);
+            if (spurBlock?.HasGearFacing(face) ?? face == Facing) return angle + angleOffset;
+            return angle + getDiscAngleOffset(GetExtraDiscBlock(face), face);
         }
 
-        float getDiscAngleOffset(BlockFacing face)
+        public void SetMeshAxis(BlockFacing face, bool alongX)
         {
-            if (spurBlock?.HasGearFacing(face) == true) return angleOffset;
+            if (meshAlongX[face.Index] == alongX) return;
 
-            int teeth = GetExternalSpurToothCount(face);
-            float phase = GetExtraDiscBlock(face)?.MeshPhaseDeg ?? 0f;
-            return 180f / Math.Max(1, teeth) * GameMath.DEG2RAD * (Pos.X % 32 + Pos.Y % 32 + Pos.Z % 32)
-                + phase * GameMath.DEG2RAD;
+            meshAlongX[face.Index] = alongX;
+            if (face == Facing) angleOffset = getDiscAngleOffset(spurBlock, face);
+        }
+
+        float getDiscAngleOffset(BlockSpurGear disc, BlockFacing face)
+        {
+            if (disc == null) return 0;
+
+            float phase = disc.GetMeshPhaseDeg(Pos, face, meshAlongX[face.Index]) * GameMath.DEG2RAD;
+            // The disc's local Z points away from its mounting face.
+            return disc.UsesQuarterPitch && face == MechanicalRotor.GetRotationAxis(face.Axis) ? -phase : phase;
         }
 
         SmallBoolArray forwardingFaces;
@@ -314,8 +328,8 @@ namespace Vintagestory.GameContent.Mechanics
         float getAngleOffset()
         {
             if (isLargeGearPinion()) return 0;
-            return 180f / toothCount * GameMath.DEG2RAD * (Pos.X % 32 + Pos.Y % 32 + Pos.Z % 32)
-                + (spurBlock?.MeshPhaseDeg ?? 0f) * GameMath.DEG2RAD;
+            if (spurBlock == null) return BlockSpurGear.GetDefaultMeshPhaseDeg(Pos, toothCount) * GameMath.DEG2RAD;
+            return getDiscAngleOffset(spurBlock, Facing);
         }
 
         bool isLargeGearPinion()
@@ -432,9 +446,73 @@ namespace Vintagestory.GameContent.Mechanics
 
         BEBehaviorMPLargeGear3m getLargeGear(BlockFacing side)
         {
-            BlockPos gearPos = Position.AddCopy(side, 2);
+            BlockPos gearPos = Position.AddCopy(side, pinionDistance);
             if (Api.World.BlockAccessor.GetBlock(gearPos) is not BlockLargeGear3m largeGear || largeGear.GetPinion(Api.World, gearPos, side.Opposite) != this) return null;
             return largeGear.GetBEBehavior<BEBehaviorMPLargeGear3m>(gearPos);
+        }
+
+        public static void CollectMeshNetworks(BlockEntity entity, List<MechanicalNetwork> networks)
+        {
+            BEBehaviorMPBase device = entity.GetBehavior<BEBehaviorMPBase>();
+            if (device?.Api == null || device.disconnected || device is BEBehaviorMPAxle axle && axle.SpurGearFaceCount == 0) return;
+
+            var world = device.Api.World;
+            var spur = device as BEBehaviorMPSpurGear;
+            foreach (BlockFacing side in BlockFacing.ALLFACES)
+            {
+                int offset = entity.Pos[(int)side.Axis] % GlobalConstants.ChunkSize;
+                int distance = side.Negative ? offset + 1 : GlobalConstants.ChunkSize - offset;
+                if (distance > pinionDistance) continue;
+
+                if (entity.Block is BlockLargeGear3m largeGear)
+                {
+                    BEBehaviorMPSpurGear pinion = largeGear.GetPinion(world, entity.Pos, side);
+                    if (pinion != null) addMeshNetworks(networks, device.Network, pinion.Network);
+                    continue;
+                }
+
+                if (spur != null && side.IsAdjacent(spur.Facing) && spur.getLargeGear(side) is BEBehaviorMPLargeGear3m gear)
+                {
+                    addMeshNetworks(networks, spur.Network, gear.Network);
+                    continue;
+                }
+
+                if (distance != 1) continue;
+                var pos = new FastBlockPos(entity.Pos).Offset(side);
+                BEBehaviorMPBase other = world.BlockAccessor.GetBlockEntity(pos)?.GetBehavior<BEBehaviorMPBase>();
+                if (other?.Api == null || other.disconnected) continue;
+
+                if (spur != null) spur.collectDiscNetworks(networks, side, other);
+                else if (other is BEBehaviorMPSpurGear neighbour) neighbour.collectDiscNetworks(networks, side.Opposite, device);
+                else if (device is BEBehaviorMPAxle shaft && shaft.GetAxleMeshingFace(world, other as BEBehaviorMPAxle, side) != null)
+                {
+                    addMeshNetworks(networks, device.Network, other.Network);
+                }
+            }
+        }
+
+        void collectDiscNetworks(List<MechanicalNetwork> networks, BlockFacing side, BEBehaviorMPBase other)
+        {
+            if (!side.IsAdjacent(Facing) || !HasCompatibleConnector(other.Block as BlockMPBase)) return;
+            foreach (BlockFacing face in BlockFacing.ALLFACES)
+            {
+                if (!tryGetMeshingToothCount(side, face, out _, other.Blockentity)) continue;
+                MechanicalNetwork neighbour = other is BEBehaviorMPSpurGear spur ? spur.getDiscNetwork(face) : other.Network;
+                addMeshNetworks(networks, getDiscNetwork(face), neighbour);
+            }
+        }
+
+        MechanicalNetwork getDiscNetwork(BlockFacing face)
+        {
+            if (ExternalSpurFaceCount <= 1) return Network;
+            return Api.World.BlockAccessor.GetBlockEntity(new FastBlockPos(Pos).Offset(face))?.GetBehavior<BEBehaviorMPBase>()?.Network;
+        }
+
+        static void addMeshNetworks(List<MechanicalNetwork> networks, MechanicalNetwork first, MechanicalNetwork second)
+        {
+            if (first == second || first?.fullyLoaded == false || second?.fullyLoaded == false) return;
+            if (first != null) networks.Add(first);
+            if (second != null) networks.Add(second);
         }
 
         public void ConnectLargeGear()
@@ -520,14 +598,14 @@ namespace Vintagestory.GameContent.Mechanics
             return null;
         }
 
-        bool tryGetMeshingToothCount(BlockFacing sideFace, BlockFacing activeFace, out int toothCount)
+        bool tryGetMeshingToothCount(BlockFacing sideFace, BlockFacing activeFace, out int toothCount, BlockEntity neighbourBe = null)
         {
             toothCount = 0;
             if (activeFace == null || !HasExternalSpurFace(activeFace)) return false;
 
             var neighbourPos = new FastBlockPos(Position).Offset(sideFace);
             IBlockAccessor blockAccessor = Api.World.BlockAccessor;
-            BlockEntity neighbourBe = blockAccessor.GetBlockEntity(neighbourPos);
+            neighbourBe ??= blockAccessor.GetBlockEntity(neighbourPos);
             Block block = neighbourBe?.Block ?? blockAccessor.GetBlock(neighbourPos);
             if (block is BlockSpurGear gear)
             {
@@ -660,7 +738,7 @@ namespace Vintagestory.GameContent.Mechanics
         {
             base.FromTreeAttributes(tree, worldAccessForResolve);
 
-            extraDiscs.FromTreeAttributes(tree, worldAccessForResolve);
+            if (extraDiscs.FromTreeAttributes(tree, worldAccessForResolve)) extraDiscs.AlignTeeth(manager, this);
             throughShaftStack = tree.GetItemstack("throughShaftStack");
             throughShaftStack?.ResolveBlockOrItem(worldAccessForResolve);
             resolveThroughShaftRenderBlock(worldAccessForResolve);

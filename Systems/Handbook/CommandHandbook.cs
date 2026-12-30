@@ -206,9 +206,8 @@ namespace Vintagestory.GameContent
     public class ModSystemCommandHandbook : ModSystem
     {
         ICoreClientAPI capi;
-        GuiDialogHandbook dialog;
+        GuiDialogCommandHandbook dialog;
         ICoreServerAPI sapi;
-        ServerCommandsSyntax serverCommandsSyntaxClient;
 
 
         public event InitCustomPagesDelegate OnInitCustomPages;
@@ -337,9 +336,7 @@ namespace Vintagestory.GameContent
 
         private void onServerCommandsSyntax(ServerCommandsSyntax packet)
         {
-            serverCommandsSyntaxClient = packet;
-
-            dialog = new GuiDialogCommandHandbook(capi, onCreatePagesAsync, onComposePage);
+            dialog = new GuiDialogCommandHandbook(capi, packet, onCreatePagesAsync, onComposePage);
             capi.Logger.VerboseDebug("Done initialising handbook");
         }
 
@@ -357,7 +354,7 @@ namespace Vintagestory.GameContent
         }
 
 
-        private List<IFlatListItem> onCreatePagesAsync()
+        private List<IFlatListItem> onCreatePagesAsync(ServerCommandsSyntax workspace)
         {
             var listItems = new List<IFlatListItem>();
 
@@ -369,7 +366,7 @@ namespace Vintagestory.GameContent
                 listItems.Add(new GuiHandbookCommandPage(cmd, cmd.CommandPrefix + val.Key, "client", cmd.RootAliases?.Contains(val.Key) == true));
             }
 
-            foreach (var cmd in serverCommandsSyntaxClient.Commands)
+            foreach (var cmd in workspace.Commands)
             {
                 if (capi.IsShuttingDown) break;
                 listItems.Add(new GuiHandbookCommandPage(cmd, cmd.FullnameAlias, "server"));

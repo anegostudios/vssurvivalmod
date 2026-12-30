@@ -50,7 +50,7 @@ namespace Vintagestory.GameContent.Mechanics
             if (material == null) return;
 
             object[] materialNames = material.ValuesOrdered.Select(value => (object)Lang.Get("material-" + value)).ToArray();
-            string? name = Lang.GetMatchingIfExists($"{collObj.Code.Domain}:item-{collObj.Code.Path}-{MaterialProperties.GetMaterialKey(itemStack)}", materialNames);
+            string? name = Lang.GetMatchingIfExists($"{collObj.Code.Domain}:{collObj.ItemClass.Name()}-{collObj.Code.Path}-{MaterialProperties.GetMaterialKey(itemStack)}", materialNames);
             if (name == null) return;
 
             sb.Clear();

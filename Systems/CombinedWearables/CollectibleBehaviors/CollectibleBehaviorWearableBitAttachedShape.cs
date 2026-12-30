@@ -217,6 +217,7 @@ public class CollectibleBehaviorWearableBitAttachedShape : CollectibleBehavior, 
             return;
         }
 
+        gearShape.RemoveElements(compGearShape.IgnoreElements);
         gearShape.SubclassForStepParenting(prefixCode, damageEffect);
         gearShape.ResolveReferences(api.World.Logger, shapePath);
 
@@ -232,6 +233,7 @@ public class CollectibleBehaviorWearableBitAttachedShape : CollectibleBehavior, 
                     continue;
                 }
 
+                overlayShape.RemoveElements(overlay.IgnoreElements);
                 overlayShape.SubclassForStepParenting(prefixCode, damageEffect);
                 overlayShape.ResolveReferences(api.World.Logger, overlay.Base);
 

@@ -856,7 +856,7 @@ namespace Vintagestory.GameContent
                         ActionLangCode = "blockhelp-cookingcontainer-putfood",
                         MouseButton = EnumMouseButton.Right,
                         HotKeyCode = "shift",
-                        Itemstacks = TooltipMealStacks(api)
+                        Itemstacks = GetOrCreateTooltipMealStacks(api)
                     }
                 ];
             }

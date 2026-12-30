@@ -491,7 +491,7 @@ namespace Vintagestory.GameContent
                     val.GetBlockInfo(forPlayer, sb);
                 }
 
-                sb.AppendLine(Lang.Get("Transporting: {0}", inventory[0].Empty ? Lang.Get("nothing") : inventory[0].StackSize + "x " + inventory[0].GetStackName()));
+                sb.AppendLine(Lang.Get("Transporting: {0}", inventory[0].Empty ? Lang.Get("transporting-nothing") : inventory[0].StackSize + "x " + inventory[0].GetStackName()));
 
                 // Uncomment this code block for useful debug information
                 /*

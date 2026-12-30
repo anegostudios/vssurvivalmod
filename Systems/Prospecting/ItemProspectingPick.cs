@@ -232,7 +232,7 @@ namespace Vintagestory.GameContent
 
             IntArrayAttribute attr = itemslot.Itemstack.Attributes["probePositions"] as IntArrayAttribute;
 
-            if ((attr == null || attr.value == null || attr.value.Length == 0))
+            if ((attr?.value == null || attr.value.Length == 0))
             {
                 itemslot.Itemstack.Attributes["probePositions"] = attr = new IntArrayAttribute();
                 attr.AddInt(blockSel.Position.X, blockSel.Position.Y, blockSel.Position.Z);
@@ -257,9 +257,9 @@ namespace Vintagestory.GameContent
 
                     for (int j = i + 3; j < vals.Length; j += 3)
                     {
-                        int dx = x - vals[j];
-                        int dy = y - vals[j + 1];
-                        int dz = z - vals[j + 2];
+                        double dx = x - vals[j];
+                        double dy = y - vals[j + 1];
+                        double dz = z - vals[j + 2];
 
                         mindist = Math.Min(mindist, GameMath.Sqrt(dx * dx + dy * dy + dz * dz));
                     }

@@ -10,6 +10,7 @@ namespace Vintagestory.GameContent.Mechanics;
 public sealed class MechanicalCollisionGeometry
 {
     public const CollisionLayer OperatingEnvelopeLayer = (CollisionLayer)(1UL << 5);
+    const double seamOverlap = 0.04 / 16;
 
     [ThreadStatic]
     static ClearanceScratch? threadClearanceScratch;
@@ -166,7 +167,7 @@ public sealed class MechanicalCollisionGeometry
         foreach (Cuboidd box in boxes)
         {
             scratch.Bounds.Set(box);
-            Cuboidd bounds = scratch.Bounds.Offset(origin.X, origin.Y, origin.Z);
+            Cuboidd bounds = scratch.Bounds.GrowBy(-seamOverlap, -seamOverlap, -seamOverlap).Offset(origin.X, origin.Y, origin.Z);
             scratch.Query.Set(bounds);
             api.World.CollisionScene.GetIntersectingColliders(scratch.Query, origin.dimension, scratch.Colliders, false, new CollisionQueryFilter(OperatingEnvelopeLayer, CollisionLayer.Solid | OperatingEnvelopeLayer));
             foreach (Collider collider in scratch.Colliders)

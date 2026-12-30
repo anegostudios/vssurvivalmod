@@ -17,6 +17,8 @@ namespace Vintagestory.GameContent.Mechanics
         const float gearClearanceTolerance = 0.02f;
         const float toothPitchTolerance = 0.001f;
         const float spurOuterRadiusScale = 9f / 8f;
+        const int pinionTeeth = 15;
+        const int wheelTeeth = 2 * pinionTeeth;
 
         public static Cuboidf GetSelectionBox(BlockFacing face, float radius) => getFaceSlab(face, selectionThickness, radius);
         public static Cuboidf GetCollisionBox(BlockFacing face, float radius) => getFaceSlab(face, collisionThickness, radius);
@@ -27,6 +29,54 @@ namespace Vintagestory.GameContent.Mechanics
             // Radius metadata rounds thirds to five decimal places!
             return teeth > 0 && otherTeeth > 0 && CanMesh(radius, otherRadius)
                 && Math.Abs(radius * otherTeeth - otherRadius * teeth) < toothPitchTolerance;
+        }
+
+        public bool UsesQuarterPitch => ToothCount is pinionTeeth or wheelTeeth;
+
+        public static float GetDefaultMeshPhaseDeg(BlockPos pos, int teeth, float phase = 0f)
+        {
+            if (teeth <= 0) return 0f;
+            return 180f / teeth * (pos.X % 32 + pos.Y % 32 + pos.Z % 32) + phase;
+        }
+
+        public float GetMeshPhaseDeg(BlockPos pos, BlockFacing face, bool meshAlongX)
+        {
+            if (!UsesQuarterPitch) return GetDefaultMeshPhaseDeg(pos, ToothCount, MeshPhaseDeg);
+
+            // A quarter turn spans 3.75 teeth on the pinion and 7.5 on the wheel.
+            // Count quarter pitches in the disc plane so opposite contacts agree.
+            int x = face.IsAxisWE ? pos.Z : pos.X;
+            if (face == BlockFacing.SOUTH || face == BlockFacing.WEST) x = -x;
+            int y = face.IsHorizontal ? pos.Y : face == BlockFacing.UP ? pos.Z : -pos.Z;
+            int quarters = x + y;
+            if (ToothCount == pinionTeeth) quarters = -quarters - (meshAlongX ? 1 : 0);
+            return 90f / ToothCount * (quarters & 3) + MeshPhaseDeg;
+        }
+
+        // Either disc can load first, even when neither shaft has power.
+        public void AlignTeeth(MechanicalPowerMod manager, BEBehaviorMPBase owner, BlockFacing face)
+        {
+            if (!UsesQuarterPitch || manager?.Api.Side != EnumAppSide.Client) return;
+
+            BlockPos pos = owner.Position.Copy();
+            foreach (BlockFacing side in BlockFacing.ALLFACES)
+            {
+                side.IterateThruFacingOffsets(pos);
+                if (!side.IsAdjacent(face)) continue;
+
+                BEBehaviorMPBase other = manager.GetDevice(pos);
+                if (other is BEBehaviorMPSpurGear gear)
+                {
+                    if (!gear.TryGetExternalSpur(face, out int teeth, out float radius)) continue;
+                    if (!CanMesh(PitchRadius, ToothCount, radius, teeth)) continue;
+                }
+                else if (other is not BEBehaviorMPAxle axle || !axle.CanHostedGearMesh(face, PitchRadius, ToothCount)) continue;
+
+                BEBehaviorMPBase pinion = ToothCount == pinionTeeth ? owner : other;
+                bool alongX = side.Axis == (face.IsAxisWE ? EnumAxis.Z : EnumAxis.X);
+                if (pinion is BEBehaviorMPSpurGear spur) spur.SetMeshAxis(face, alongX);
+                else if (pinion is BEBehaviorMPAxle shaft) shaft.SetMeshAxis(face, alongX);
+            }
         }
 
         // Disc slab against its mounting face.

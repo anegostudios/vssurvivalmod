@@ -59,17 +59,33 @@ public class CollectibleBehaviorArmorTool : CollectibleBehavior
             byEntity.Api.World.PlaySoundAt(UseSound.Value, byEntity);
         }
 
-        if (Consume)
+        int durabilityDamage = LoseDurabilityOnCombined + bitsSlots.Count(slot => !slot.Empty) * LoseDurabilityOnCombinedPerBit;
+
+        if (durabilityDamage <= 0)
         {
-            toolSlot.TakeOut(1);
+            if (Consume) toolSlot.TakeOut(1);
             return;
         }
 
-        int durabilityDamage = LoseDurabilityOnCombined + bitsSlots.Count(slot => slot.Empty) * LoseDurabilityOnCombinedPerBit;
+        if (toolSlot.StackSize == 1)
+        {
+            toolSlot.Itemstack.Collectible.DamageItem(byEntity.World, byEntity, toolSlot, durabilityDamage, destroyOnZeroDurability: BreakTool);
+        }
+        else
+        {
 
-        if (durabilityDamage <= 0) return;
+            DummySlot tempSlot = new(toolSlot.TakeOut(toolSlot.StackSize - 1));
+            toolSlot.Itemstack.Collectible.DamageItem(byEntity.World, byEntity, toolSlot, durabilityDamage, destroyOnZeroDurability: BreakTool);
+            if (!byEntity.TryGiveItemStack(tempSlot.Itemstack))
+            {
+                byEntity.Api.World.SpawnItemEntity(tempSlot.Itemstack, byEntity.Pos.AsBlockPos, byEntity.Pos.Motion);
+            }
+        }
 
-        toolSlot.Itemstack.Collectible.DamageItem(byEntity.World, byEntity, toolSlot, durabilityDamage, destroyOnZeroDurability: BreakTool);
+        if (!toolSlot.Empty && Consume)
+        {
+            toolSlot.TakeOut(1);
+        }
     }
 
 

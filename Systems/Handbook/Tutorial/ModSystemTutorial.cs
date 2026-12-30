@@ -305,10 +305,10 @@ namespace Vintagestory.GameContent
 
         void reloadTutorialPage()
         {
-            GuiDialogHandbook hanndbookdlg = capi.Gui.OpenedGuis.FirstOrDefault(dlg => dlg is GuiDialogHandbook) as GuiDialogHandbook;
-            if (hanndbookdlg?.currentCatgoryCode == "tutorial")
+            var handbookDialog = capi.Gui.OpenedGuis.OfType<GuiDialogSurvivalHandbook>().FirstOrDefault();
+            if (handbookDialog?.currentCatgoryCode == "tutorial")
             {
-                hanndbookdlg.ReloadPage();
+                handbookDialog.ReloadPage();
             }
         }
 

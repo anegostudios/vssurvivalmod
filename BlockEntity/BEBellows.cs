@@ -1,6 +1,8 @@
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
+using Vintagestory.API.Server;
 
 namespace Vintagestory.GameContent
 {
@@ -11,6 +13,8 @@ namespace Vintagestory.GameContent
 
     public class BlockEntityBellows : BlockEntity
     {
+        const int strokePacketId = 1001;
+
         public float PumpingSpeed = 1;
 
         protected float animationDuration = 4f / 3f;
@@ -44,8 +48,30 @@ namespace Vintagestory.GameContent
 
             }, (int)(733 / PumpingSpeed));
 
+            if (Api is ICoreServerAPI sapi)
+            {
+                sapi.Network.BroadcastBlockEntityPacket(new FastBlockPos(Pos), strokePacketId, default, (IServerPlayer)byPlayer);
+            }
+            else startStrokeAnimation();
+
+            return true;
+        }
+
+        public override void OnReceivedServerPacket(int packetId, SerializedData packetData)
+        {
+            if (packetId == strokePacketId)
+            {
+                interactStartTotalMs = Api.World.ElapsedMilliseconds;
+                startStrokeAnimation();
+            }
+
+            base.OnReceivedServerPacket(packetId, packetData);
+        }
+
+        void startStrokeAnimation()
+        {
             BlockEntityAnimationUtil? animUtil = GetBehavior<BEBehaviorAnimatable>()?.animUtil;
-            if (animUtil == null || animation == null) return true;
+            if (animUtil == null || animation == null) return;
 
             animation.AnimationSpeed = originalAnimationSpeed * PumpingSpeed;
             animUtil.StartAnimation(animation);
@@ -57,8 +83,6 @@ namespace Vintagestory.GameContent
                 ranim.CurrentFrame = 0;
                 ranim.Iterations = 0;
             }
-
-            return true;
         }
 
         public override bool OnTesselation(ITerrainMeshPool mesher, ITesselatorAPI tessThreadTesselator)

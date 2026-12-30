@@ -166,7 +166,12 @@ namespace Vintagestory.GameContent.Mechanics
                 }
             }
 
-            if (!tryGetAxle(world, gearPos, requestedFace, multiMech, out _, out failureCode)) return false;
+            BlockPos neighbourPos = gearPos.AddCopy(requestedFace);
+            if (!multiMech.hasGearConnector(world, neighbourPos, requestedFace))
+            {
+                failureCode = "requiresaxle";
+                return false;
+            }
 
             if (current is BlockAngledGearMulti)
             {
@@ -192,8 +197,7 @@ namespace Vintagestory.GameContent.Mechanics
                 RefreshPowerConnections(world, gearPos, requestedFace, prevNetworkId, prevPropDir);
             }
 
-            BlockPos axlePos = gearPos.AddCopy(requestedFace);
-            (world.BlockAccessor.GetBlock(axlePos) as IMechanicalPowerBlock)?.DidConnectAt(world, axlePos, requestedFace.Opposite);
+            (world.BlockAccessor.GetBlock(neighbourPos) as IMechanicalPowerBlock)?.DidConnectAt(world, neighbourPos, requestedFace.Opposite);
 
             return true;
         }

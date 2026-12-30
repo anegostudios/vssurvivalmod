@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -11,11 +11,34 @@ using Vintagestory.API.Util;
 
 namespace Vintagestory.GameContent
 {
-    public class GuiDialogSurvivalHandbook : GuiDialogHandbook
+    public class LoadCraftableInfoWorkSpace
+    {
+        public readonly ItemStack[] containers;
+        public readonly ItemStack[] handbookallfuels;
+        public readonly ItemStack[] handbookallstacks;
+        public readonly ItemStack[] handbookallanvils;
+        public readonly ItemStack[] handbookallmolds;
+        public readonly object cacheLock = new();
+        public CookingRecipe[] pieRecipes;
+        public Dictionary<string, IngredientWithMatchingStacks[]> ingredientsByRecipe;
+        public ItemStack[] recipeOutputStacks;
+
+        public LoadCraftableInfoWorkSpace(ICoreClientAPI capi)
+        {
+            containers = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallcookingcontainers");
+            handbookallfuels = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallfuels");
+            handbookallstacks = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks");
+            handbookallanvils = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallanvils");
+            handbookallmolds = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallmolds");
+        }
+    }
+
+    public class GuiDialogSurvivalHandbook : GuiDialogHandbook<LoadCraftableInfoWorkSpace>
     {
         public override string DialogTitle => Lang.Get("Survival Handbook");
 
-        public GuiDialogSurvivalHandbook(ICoreClientAPI capi, OnCreatePagesDelegate createPageHandlerAsync, OnComposePageDelegate composePageHandler) : base(capi, createPageHandlerAsync, composePageHandler)
+        public GuiDialogSurvivalHandbook(ICoreClientAPI capi, OnCreatePagesDelegate<LoadCraftableInfoWorkSpace> createPageHandlerAsync, OnComposePageDelegate composePageHandler)
+            : base(capi, new LoadCraftableInfoWorkSpace(capi), createPageHandlerAsync, composePageHandler)
         {
             setupReloadCommand(capi);
             capi.Event.HotkeysChanged += loadEntries;
@@ -65,20 +88,25 @@ namespace Vintagestory.GameContent
         protected override void LoadPages_Async()
         {
             base.LoadPages_Async();
-
             LoadCraftableInfo_Async();
         }
 
         protected void LoadCraftableInfo_Async()
         {
-            ObjectCacheUtil.GetOrCreate(capi, "handbookrecipeoutputstacks", getRecipeOutputItemStacks);
+            ItemStack[] stacks;
+            lock (workspace.cacheLock)
+            {
+                stacks = workspace.recipeOutputStacks ??= getRecipeOutputItemStacks();
+            }
 
-            foreach (var (_, page) in pageElementByPageCode) (page as GuiHandbookItemStackPage)?.LoadCraftableInformation(capi);
-
-            this.categoryCodes.Add("craftable");
+            foreach (var (_, page) in pageElementByPageCode)
+            {
+                (page as GuiHandbookItemStackPage)?.LoadCraftableInformation(capi, stacks);
+            }
 
             capi.Event.EnqueueMainThreadTask(() =>
             {
+                categoryCodes.Add("craftable");
                 overviewGui?.Dispose();
                 initOverviewGui();
 
@@ -112,10 +140,11 @@ namespace Vintagestory.GameContent
 
             List<ItemStack> anvilWorkables = [];
             List<ItemStack> crucibleMeltables = [];
-            var containers = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallcookingcontainers").Select(container => new KeyValuePair<Size3f,ItemStack>(container.ItemAttributes["maxContentDimensions"].AsObject<Size3f>(), container)).Where(e => e.Key != null).ToArray();
-            int maxFuelTemp = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallfuels").Select(fuel => fuel.Collectible.GetCombustibleProperties(capi.World, fuel, null).BurnTemperature).Order().LastOrDefault();
+            var containers = workspace.containers.Select(container => new KeyValuePair<Size3f,ItemStack>(container.ItemAttributes["maxContentDimensions"].AsObject<Size3f>(), container)).Where(e => e.Key != null).ToArray();
+            int maxFuelTemp = workspace.handbookallfuels.Select(fuel => fuel.Collectible.GetCombustibleProperties(capi.World, fuel, null).BurnTemperature).Order().LastOrDefault();
             var dummySmeltingInv = new InventorySmelting("smelting-handbookstartup", capi);
-            foreach (var stack in ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallstacks"))
+
+            foreach (var stack in workspace.handbookallstacks)
             {
                 if (stack == null) continue;
 
@@ -201,7 +230,7 @@ namespace Vintagestory.GameContent
                 if (stack.Collectible.GetCollectibleInterface<IAnvilWorkable>() != null) anvilWorkables.Add(stack);
             }
 
-            var anvils = ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallanvils").Select(stack => stack.Block).Where(block => block is BlockAnvil).Cast<BlockAnvil>().ToArray();
+            var anvils = workspace.handbookallanvils.Select(stack => stack.Block).Where(block => block is BlockAnvil).Cast<BlockAnvil>().ToArray();
             foreach (var recipe in capi.GetSmithingRecipes())
             {
                 if (recipe.RecipeOutput?.ResolvedItemStack == null) continue;
@@ -220,7 +249,7 @@ namespace Vintagestory.GameContent
                 }
             }
 
-            foreach (var mold in ObjectCacheUtil.TryGet<ItemStack[]>(capi, "handbookallmolds"))
+            foreach (var mold in workspace.handbookallmolds)
             {
                 foreach (var metal in crucibleMeltables)
                 {

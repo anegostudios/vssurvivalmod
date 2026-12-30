@@ -206,7 +206,7 @@ namespace Vintagestory.GameContent
 
             if (byEntity.World.BlockAccessor.GetClimateAt(blockSel.Position, EnumGetClimateMode.NowValues).Temperature <= 0)
             {
-                (api as ICoreClientAPI)?.TriggerIngameError(this, "toocold", Lang.Get("The ground is frozen, worms won't come out"));
+                (api as ICoreClientAPI)?.TriggerIngameError(this, "toocold", Lang.Get("ingameerror-wormgrunter-frozen"));
                 return;
             }
 

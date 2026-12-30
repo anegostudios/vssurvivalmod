@@ -46,6 +46,17 @@ namespace Vintagestory.GameContent.Mechanics
             ItemStack drop = gearStacks.GetDrop(face);
             if (drop == null) return null;
 
+            if (face == networkInputFace)
+            {
+                BlockFacing nextFace = Array.Find(BlockFacing.ALLFACES, other => other != face && hasMultiGearConnection(face, other));
+                if (nextFace == null) LeaveNetwork();
+                else
+                {
+                    propagationDir = GetPropagatingTurnDir(nextFace) ?? propagationDir;
+                    networkInputFace = nextFace;
+                }
+            }
+
             gearStacks.Remove(face);
             Blockentity.MarkDirty(true);
             return drop;
@@ -381,7 +392,7 @@ namespace Vintagestory.GameContent.Mechanics
 
         public void SetLargeGear(BlockEntity be)
         {
-            largeGear ??= be.GetBehavior<BEBehaviorMPLargeGear3m>();
+            largeGear = be.GetBehavior<BEBehaviorMPLargeGear3m>();
         }
 
         public void AddToLargeGearNetwork(BEBehaviorMPLargeGear3m largeGear, BlockFacing outFacing)

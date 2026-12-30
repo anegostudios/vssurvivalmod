@@ -63,7 +63,6 @@ namespace Vintagestory.GameContent.Mechanics
         BEBehaviorMPBase blockedNode;
         int blockedDirection;
         bool impactLoad;
-        bool motionSuspended;
 
         /// <summary>
         /// Set to false when a block with more than one connection in the network has been broken
@@ -91,13 +90,17 @@ namespace Vintagestory.GameContent.Mechanics
             set { angle = value; }
         }
 
+        internal bool MotionSuspended { get; private set; }
+        internal float RetainedSpeed => speed;
+
         public float Speed
         {
-            get { return motionSuspended ? 0 : speed; }
+            get { return MotionSuspended ? 0 : speed; }
             set { speed = value; }
         }
 
         public bool DirectionHasReversed { get; set; } = false;
+        bool clientTurnsClockwise => TurnDir == EnumRotDirection.Clockwise ^ DirectionHasReversed;
 
         public float TotalAvailableTorque
         {
@@ -195,27 +198,22 @@ namespace Vintagestory.GameContent.Mechanics
         {
             inChunks[missingChunkPos] = 1;
             fullyLoaded = false;
+            if (mechanicalPowerMod.Api.Side == EnumAppSide.Server) suspendMotion();
         }
 
 
         // Tick Events are called by the Network Managers
         public void ClientTick(float dt)
         {
-            if (firstTick)
+            if (firstTick && nodes.Count > 0)
             {
                 firstTick = false;
                 mechanicalPowerMod.SendNetworkBlocksUpdateRequestToServer(this.networkId);
             }
-            // Correct the unwrapped phase before predicting travel. Only prediction can be blocked locally.
-            double fromAngle = angle;
-            if (angle != serverSideAngle)
-            {
-                fromAngle += (serverSideAngle - angle) * (1f - (float)Math.Exp(-clientAngleSyncRate * dt));
-                if (Math.Abs(serverSideAngle - fromAngle) < clientAngleTolerance) fromAngle = serverSideAngle;
-            }
+
             double movement = 0;
             double serverMovement = 0;
-            motionSuspended = speed != 0 && !isMotionLoaded();
+            MotionSuspended = speed != 0 && !isMotionLoaded();
             if (Speed == 0)
             {
                 clientSpeed = 0;
@@ -226,9 +224,24 @@ namespace Vintagestory.GameContent.Mechanics
                 float f = dt * 50f;
                 clientSpeed += GameMath.Clamp(speed - clientSpeed, f * -0.01f, f * 0.01f);
 
-                float direction = TurnDir == EnumRotDirection.Clockwise ^ DirectionHasReversed ? 1f : -1f;
+                float direction = clientTurnsClockwise ? 1f : -1f;
                 movement = f * direction * clientSpeed / 10f;
                 serverMovement = f * direction * speed / 10f;
+            }
+
+            // This should be gere so only predicted travel can be blocked locally.
+            double fromAngle = angle;
+            if (angle != serverSideAngle && dt > 0)
+            {
+                fromAngle += (serverSideAngle - angle) * (1f - (float)Math.Exp(-clientAngleSyncRate * dt));
+                if (Math.Abs(serverSideAngle - fromAngle) < clientAngleTolerance) fromAngle = serverSideAngle;
+
+                // Also a late update can slow a running shaft but shouldn't reverse it.
+                if (movement != 0)
+                {
+                    double maxCorrection = Math.Abs(movement) / 2;
+                    fromAngle = GameMath.Clamp(fromAngle, angle - maxCorrection, angle + maxCorrection);
+                }
             }
 
             double toAngle = fromAngle + movement;
@@ -248,23 +261,28 @@ namespace Vintagestory.GameContent.Mechanics
             return true;
         }
 
+        void suspendMotion()
+        {
+            if (MotionSuspended) return;
+
+            MotionSuspended = true;
+            clearContact();
+            clearLoads();
+            totalAvailableTorque = 0;
+            if (!firstTick || speed != 0) broadcastData();
+        }
+
         public void ServerTick(float dt, long tickNumber)
         {
-            bool wasSuspended = motionSuspended;
-            motionSuspended = !isMotionLoaded();
-            if (motionSuspended)
+            bool wasSuspended = MotionSuspended;
+            if (!isMotionLoaded())
             {
-                if (!wasSuspended)
-                {
-                    clearContact();
-                    clearLoads();
-                    totalAvailableTorque = 0;
-                    broadcastData();
-                }
+                suspendMotion();
                 advanceMotion(angle, angle, dt, 1);
                 return;
             }
 
+            MotionSuspended = false;
             bool wasTurning = speed != 0;
             bool updateSpeed = tickNumber % 5 == 0;
             float tickSpeed = speed;
@@ -373,9 +391,11 @@ namespace Vintagestory.GameContent.Mechanics
             }
         }
 
-        public void broadcastData()
+        public void broadcastData() => mechanicalPowerMod.broadcastNetwork(getNetworkPacket());
+
+        MechNetworkPacket getNetworkPacket()
         {
-            mechanicalPowerMod.broadcastNetwork(new MechNetworkPacket()
+            return new MechNetworkPacket()
             {
                 angle = (float)angle,
                 totalAngle = angle,
@@ -387,7 +407,7 @@ namespace Vintagestory.GameContent.Mechanics
                 networkTorque = networkTorque,
                 hasPowerProducer = HasPowerProducer,
                 partLoads = getPartLoads()
-            });
+            };
         }
 
         public void UpdateAngle(float speed)
@@ -410,7 +430,7 @@ namespace Vintagestory.GameContent.Mechanics
         // Should run every 5 ticks or so
         public void updateNetwork(long tick)
         {
-            if (!motionSuspended) updateNetwork(tick, torqueUpdateInterval);
+            if (!MotionSuspended) updateNetwork(tick, torqueUpdateInterval);
         }
 
         void updateNetwork(long tick, float dt, bool updateCoastingSpeed = true, bool updateStrain = true)
@@ -599,17 +619,22 @@ namespace Vintagestory.GameContent.Mechanics
             HasPowerProducer = packet.hasPowerProducer;
             setClientLoads(packet.partLoads);
 
+            bool clockwise = packet.direction >= 0;
             speed = Math.Abs(packet.speed); // ClientTick() expects speed to be positive always
             if (isNew || !hasReceivedPacket)
             {
                 angle = packet.totalAngle ?? packet.angle;
                 clientSpeed = speed;
             }
+            else if (clientTurnsClockwise != clockwise)
+            {
+                clientSpeed = 0;
+            }
 
             serverSideAngle = packet.totalAngle ?? packet.angle;
             hasReceivedPacket = true;
 
-            TurnDir = packet.direction >= 0 ? EnumRotDirection.Clockwise : EnumRotDirection.Counterclockwise;
+            TurnDir = clockwise ? EnumRotDirection.Clockwise : EnumRotDirection.Counterclockwise;
             DirectionHasReversed = false;
         }
 
@@ -651,13 +676,21 @@ namespace Vintagestory.GameContent.Mechanics
 
         public void SendBlocksUpdateToClient(IServerPlayer player)
         {
-            broadcastData();
+            IWorldManagerAPI worldManager = null;
+            if (player == null) broadcastData();
+            else
+            {
+                mechanicalPowerMod.SendNetworkToPlayer(getNetworkPacket(), player);
+                worldManager = ((ICoreServerAPI)mechanicalPowerMod.Api).WorldManager;
+            }
+
             foreach (IMechanicalPowerNode powerNode in nodes.Values)
             {
-                if (powerNode is BEBehaviorMPBase bemp)
+                if (powerNode is not BEBehaviorMPBase bemp) continue;
+                BlockPos pos = bemp.Position;
+                if (worldManager == null || worldManager.HasChunk(pos.X / chunksize, pos.InternalY / chunksize, pos.Z / chunksize, player))
                 {
                     bemp.Blockentity.MarkDirty();
-                    //TODO: for efficiency in multiplayer it would be better to send the MarkDirty update only to the client who sent the MechClientRequestPacket message...
                 }
             }
         }
@@ -708,7 +741,7 @@ namespace Vintagestory.GameContent.Mechanics
     }
 
     /// <summary>
-    /// Used by clients to request that the server refresh (MarkDirty()) all blockEntities comprised in the serverside network, to ensure server-client networkID sync on all blockEntities
+    /// Requests the network state and block entity updates for the client's loaded chunks.
     /// </summary>
     [ProtoContract(ImplicitFields = ImplicitFields.AllPublic)]
     public class MechClientRequestPacket

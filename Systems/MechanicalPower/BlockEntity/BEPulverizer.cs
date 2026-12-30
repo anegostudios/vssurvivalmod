@@ -26,8 +26,8 @@ namespace Vintagestory.GameContent.Mechanics
         const int slotCount = rightPounderSlot + 1;
         const int strokesPerItem = 5;
         public const float BedHeight = 4 / 16f;
-        static readonly AssetLocation legacyToggleCode = new("pulverizertoggle-oak");
-        static readonly AssetLocation legacyPounderCode = new("pounder-oak");
+        static readonly AssetLocation legacyToggleCode = new("pulverizertoggle");
+        static readonly AssetLocation legacyPounderCode = new("pounder");
 
         public BlockFacing Facing { get; protected set; } = BlockFacing.NORTH;
 
@@ -474,7 +474,7 @@ namespace Vintagestory.GameContent.Mechanics
                 sb.AppendLine("  " + inv[i].StackSize + " x " + inv[i].GetStackName());
             }
 
-            if (empty) sb.AppendLine("  " + Lang.Get("Nothing"));
+            if (empty) sb.AppendLine("  " + Lang.Get("pulverizing-nothing"));
 
             pvBh.GetBlockInfo(forPlayer, sb);
         }

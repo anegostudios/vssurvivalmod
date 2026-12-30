@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using Vintagestory.API.Client;
 using Vintagestory.API.Config;
 
@@ -7,11 +7,12 @@ using Vintagestory.API.Config;
 namespace Vintagestory.GameContent
 {
 
-    public class GuiDialogCommandHandbook : GuiDialogHandbook
+    public class GuiDialogCommandHandbook : GuiDialogHandbook<ServerCommandsSyntax>
     {
         public override string DialogTitle => Lang.Get("Command Handbook");
 
-        public GuiDialogCommandHandbook(ICoreClientAPI capi, OnCreatePagesDelegate createPageHandlerAsync, OnComposePageDelegate composePageHandler) : base(capi, createPageHandlerAsync, composePageHandler)
+        public GuiDialogCommandHandbook(ICoreClientAPI capi, ServerCommandsSyntax commands, OnCreatePagesDelegate<ServerCommandsSyntax> createPageHandlerAsync, OnComposePageDelegate composePageHandler)
+            : base(capi, commands, createPageHandlerAsync, composePageHandler)
         {
             categoryCodes = new List<string>() { null, "server", "client" };
         }

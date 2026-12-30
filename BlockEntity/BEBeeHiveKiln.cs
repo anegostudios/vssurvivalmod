@@ -602,7 +602,7 @@ public class BlockEntityBeeHiveKiln : BlockEntity, IRotatable
 
         if (receivesHeat)
         {
-            dsc.AppendLine(Lang.Get("Okay! Receives heat!"));
+            dsc.AppendLine(Lang.Get("cementationfurnace-receivesheat"));
         }
         else
         {

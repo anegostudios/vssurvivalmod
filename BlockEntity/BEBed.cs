@@ -182,6 +182,7 @@ namespace Vintagestory.GameContent
         {
             EntityBehaviorTiredness ebt = MountedBy?.GetBehavior("tiredness") as EntityBehaviorTiredness;
             if (ebt != null) ebt.IsSleeping = false;
+            (entityAgent as EntityPlayer)?.BodyYawLimits = null;
             MountedBy = null;
 
             if (!blockBroken)
@@ -251,6 +252,8 @@ namespace Vintagestory.GameContent
                     {
                         EntityBehaviorTiredness ebt = MountedBy.GetBehavior("tiredness") as EntityBehaviorTiredness;
                         if (ebt != null) ebt.IsSleeping = true;
+                        // Prevent the body from turning while lying down
+                        (MountedBy as EntityPlayer)?.BodyYawLimits = new AngleConstraint(SeatPosition.Yaw, 0);
                     }
                 }, "issleeping");
             }

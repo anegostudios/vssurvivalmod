@@ -265,6 +265,8 @@ namespace Vintagestory.GameContent.Mechanics
             serverNwChannel.BroadcastPacket(packet);
         }
 
+        public void SendNetworkToPlayer(MechNetworkPacket packet, IServerPlayer player) => serverNwChannel.SendPacket(packet, player);
+
         private void Event_SaveGameLoaded()
         {
             this.data = new MechPowerData();
@@ -339,11 +341,11 @@ namespace Vintagestory.GameContent.Mechanics
                         if (seed is BEBehaviorMPBase passive && seed.Network != null)
                         {
                             MechPowerPath path = passive.GetNetworkDiscoveryPath();
-                            float passiveSpeed = seed.Network.Speed;
+                            float passiveSpeed = seed.Network.RetainedSpeed;
                             double passiveAngle = seed.Network.TotalAngleRad;
                             if (transform != null)
                             {
-                                passiveSpeed = passive.CurrentSpeed;
+                                passiveSpeed *= passive.EffectiveGearedRatio;
                                 passiveAngle = passive.UnreversedAngleRad;
                                 path.gearingRatio = 1;
                                 path.AngleTransform = null;
@@ -352,8 +354,8 @@ namespace Vintagestory.GameContent.Mechanics
                         }
                         continue;
                     }
-                    float speed = seed is ILinkageProducer source ? source.LinkageSpeed
-                        : (seed.Network?.Speed ?? 0) * seed.GearedRatio * (transform?.GetSpeedFactor(seed.Network?.TotalAngleRad ?? 0) ?? 1);
+                    float speed = seed is ILinkageProducer source && seed.Network?.MotionSuspended != true ? source.LinkageSpeed
+                        : (seed.Network?.RetainedSpeed ?? 0) * seed.GearedRatio * (transform?.GetSpeedFactor(seed.Network?.TotalAngleRad ?? 0) ?? 1);
                     starts.Add((seed, speed * (seed.IsRotationReversed() ? -1 : 1), seed.Network?.HasPowerProducer == true, transform?.Depth ?? 0, null, 0));
                 }
             }
@@ -450,36 +452,38 @@ namespace Vintagestory.GameContent.Mechanics
 
 
         bool allNetworksFullyLoaded = true;
-        List<MechanicalNetwork> nowFullyLoaded = new List<MechanicalNetwork>();
+        readonly List<MechanicalNetwork> networksToRebuild = [];
 
         public double RenderOrder => 0;
         public int RenderRange => 9999;
 
         private void Event_ChunkDirty(Vec3i chunkCoord, IWorldChunk chunk, EnumChunkDirtyReason reason)
         {
-            if (allNetworksFullyLoaded || reason == EnumChunkDirtyReason.MarkedDirty) return;
+            if (reason == EnumChunkDirtyReason.MarkedDirty || data.networksById.Count == 0) return;
 
-            allNetworksFullyLoaded = true;
-            nowFullyLoaded.Clear();
-
-            foreach (var network in data.networksById.Values)
+            networksToRebuild.Clear();
+            if (!allNetworksFullyLoaded)
             {
-                if (network.fullyLoaded) continue;
-                allNetworksFullyLoaded = false;
-
-                if (network.inChunks.ContainsKey(chunkCoord)) {
-                    testFullyLoaded(network);
-                    if (network.fullyLoaded)
-                    {
-                        nowFullyLoaded.Add(network);
-                    }
+                allNetworksFullyLoaded = true;
+                foreach (var network in data.networksById.Values)
+                {
+                    if (network.fullyLoaded) continue;
+                    if (network.inChunks.ContainsKey(chunkCoord)) testFullyLoaded(network);
+                    if (network.fullyLoaded) networksToRebuild.Add(network);
+                    else allNetworksFullyLoaded = false;
                 }
             }
 
-            for (int i = 0; i < nowFullyLoaded.Count; i++)
+            if (reason == EnumChunkDirtyReason.NewlyLoaded)
             {
-                RebuildNetwork(nowFullyLoaded[i]);
+                foreach (var (_, entity) in chunk.BlockEntities)
+                {
+                    if (entity?.Block is not (BlockSpurGear or BlockAxle or BlockLargeGear3m)) continue;
+                    BEBehaviorMPSpurGear.CollectMeshNetworks(entity, networksToRebuild);
+                }
             }
+
+            if (networksToRebuild.Count > 0) RebuildNetworks(networksToRebuild);
         }
 
 

@@ -113,7 +113,7 @@ public class CollectibleBehaviorCombinedWearable : CollectibleBehavior, ICombine
             slotTree.SetBool("broken", pieceStackDurability <= 0);
         }
 
-        updateBitsCacheKey(carrier);
+        updateBitsCacheKey(carrier, bits);
 
         int durability = bits.Select(bit => bit.Stack.Collectible.GetRemainingDurability(bit.Stack)).Sum();
 
@@ -130,6 +130,8 @@ public class CollectibleBehaviorCombinedWearable : CollectibleBehavior, ICombine
 
         List<int> collectedSlots = [];
         List<WearableBitEntry> bits = [];
+
+        float total = 0;
 
         for (int inventoryIndex = 0; inventoryIndex < inventory.Count; inventoryIndex++)
         {
@@ -166,6 +168,11 @@ public class CollectibleBehaviorCombinedWearable : CollectibleBehavior, ICombine
             bits.Add(entry);
 
             collectedSlots.Add(inventoryIndex);
+
+            if (layerIndex == 0)
+            {
+                total += hitChance;
+            }
         }
 
         StoreBits(carrier, bits);
@@ -223,12 +230,17 @@ public class CollectibleBehaviorCombinedWearable : CollectibleBehavior, ICombine
 
 
 
-    protected virtual bool updateBitsCacheKey(ItemStack carrier)
+    protected virtual bool updateBitsCacheKey(ItemStack carrier, IEnumerable<WearableBitEntry> bits)
     {
-        ITreeAttribute armorTree = carrier.Attributes.GetOrAddTreeAttribute("combinedWearable");
-
         int previousCacheCode = carrier.Attributes.GetInt("combinedWearableHashCode");
-        int newCacheCode = armorTree.GetHashCode(["durability"]);
+
+        HashCode hash = new();
+        foreach (WearableBitEntry entry in bits)
+        {
+            hash.Add(entry.GetHashCode());
+        }
+        int newCacheCode = hash.ToHashCode();
+
 
         if (previousCacheCode != newCacheCode)
         {

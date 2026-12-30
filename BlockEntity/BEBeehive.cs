@@ -159,6 +159,7 @@ namespace Vintagestory.GameContent
             wasPlaced = true;
             if (Api?.World != null)
             {
+                lastCheckedAtTotalHours = Api.World.Calendar.TotalHours;
                 harvestableAtTotalHours = Api.World.Calendar.TotalHours + 24 / 2 * (3 + Api.World.Rand.NextDouble() * 8);
             }
         }

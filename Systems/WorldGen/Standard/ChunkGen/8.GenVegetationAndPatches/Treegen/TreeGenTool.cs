@@ -179,6 +179,8 @@ namespace Vintagestory.ServerMods
 
         public override void OnInteractStart(WorldEdit.WorldEdit worldEdit, BlockSelection blockSelection)
         {
+            if (blockSelection == null) return;
+
             if (treeGenerators == null)
             {
                 treeGenerators = new TreeGeneratorsUtil(worldEdit.sapi);

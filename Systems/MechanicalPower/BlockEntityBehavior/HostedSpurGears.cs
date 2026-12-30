@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -26,7 +27,7 @@ namespace Vintagestory.GameContent.Mechanics
 
         public override int GetHashCode()
         {
-            return SourceShape.GetHashCode() ^ SpinPhaseDeg.GetHashCode() ^ DiscBlock.BlockId;
+            return HashCode.Combine(SourceShape, DiscBlock.BlockId, SpinPhaseDeg);
         }
     }
 
@@ -142,14 +143,17 @@ namespace Vintagestory.GameContent.Mechanics
             }
         }
 
-        public void FromTreeAttributes(ITreeAttribute tree, IWorldAccessor world)
+        public bool FromTreeAttributes(ITreeAttribute tree, IWorldAccessor world)
         {
+            bool changed = false;
             for (int i = 0; i < gearStacks.Length; i++)
             {
                 ItemStack stack = tree.GetItemstack(getStackKey(i));
                 stack?.ResolveBlockOrItem(world);
+                if (gearStacks[i]?.Block != stack?.Block) changed = true;
                 gearStacks[i] = stack;
             }
+            return changed;
         }
 
         public void OnLoadCollectibleMappings(IWorldAccessor world, Dictionary<int, AssetLocation> oldBlockIdMapping, Dictionary<int, AssetLocation> oldItemIdMapping, bool resolveImports)
@@ -216,6 +220,16 @@ namespace Vintagestory.GameContent.Mechanics
         public float GetRadius(BlockFacing face) => GetBlock(face)?.PitchRadius ?? 0f;
 
         public BlockSpurGear GetDiscBlock(BlockFacing face) => GetBlock(face);
+
+        public void AlignTeeth(MechanicalPowerMod manager, BEBehaviorMPBase owner)
+        {
+            if (manager?.Api.Side != EnumAppSide.Client) return;
+
+            foreach (BlockFacing face in BlockFacing.ALLFACES)
+            {
+                GetDiscBlock(face)?.AlignTeeth(manager, owner, face);
+            }
+        }
 
         public CompositeShape GetFaceShape(IWorldAccessor world, BlockFacing face, float spinPhaseDeg = 0f)
         {
