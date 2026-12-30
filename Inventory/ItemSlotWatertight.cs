@@ -53,7 +53,7 @@ namespace Vintagestory.GameContent
 
                     if (toMoveLitres > 0)
                     {
-                        int moveQuantity = (int)(itemsPerLitre * toMoveLitres);
+                        int moveQuantity = (int)(itemsPerLitre * toMoveLitres + 0.001f);
                         ItemStack takenContentStack = liqCntBlock.TryTakeContent(bucketStack, moveQuantity / bucketStack.StackSize);
 
                         takenContentStack.StackSize *= bucketStack.StackSize;
